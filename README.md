@@ -1,0 +1,76 @@
+# NB Med Courier — Next.js + Supabase Auth
+
+Nationwide medical courier — landing page, Supabase Auth with fixed roles, and role-scoped workspaces.
+With Supabase configured, all business reads are RLS-scoped and all writes go through
+server-enforced Postgres functions (assignment, pricing, state machine, financial filtering).
+
+## Routes
+
+- `/` — public landing (services, how it works, coverage, request access)
+- `/login` — Supabase email/password sign-in; fixed accounts only, no self-registration
+- `/app` — protected dashboard; role comes from `public.profiles`, never from UI
+
+## Stack
+
+- **Next.js 14 (App Router) + TypeScript + Tailwind CSS**
+- **Supabase Auth + Postgres** (`@supabase/ssr` cookie session, `middleware.ts` refresh)
+- Mobile-first UI: card lists on phones, tables on desktop, bottom-sheet dialogs,
+  sticky tabs, bottom nav for drivers, 44px touch targets
+
+## Auth & authorization
+
+- No role dropdown. `middleware.ts` redirects `/app/*` → `/login` when signed out.
+- `app/app/layout.tsx` loads `profiles` for `auth.uid()`; missing profile → access-pending notice.
+- `lib/auth.ts` is the UI permission map: `allowedTabs(role, financial)` + `can(role, action)`.
+- **Server enforcement (Supabase mode).** Reads are scoped by RLS (`drivers`, `orders`,
+  `instructions`, `team_posts`, …): ops see operational rows, drivers only their
+  stops, clients only their account. Authenticated users have **no direct
+  insert/update/delete** on business tables — every write goes through a
+  `SECURITY DEFINER` function (`assign_order`, `create_request`,
+  `transition_order`, `send_instruction`, …) that resolves the caller from
+  `auth.uid()`, re-checks the role and the business rule, and writes the change
+  plus an audit event in one transaction. No service-role key is needed anywhere.
+- Financials: the API returns full values to Admin (and Manager when the access
+  flag is on), the 70% share to drivers, and nothing to dispatchers. Admin/Manager-only:
+  Administration, Client contracts.
+- Order dialog: assignment, messaging, proof review and case resolve are ops-only (`isOps`).
+
+## Auth setup
+
+### Option A — local demo mode (fastest)
+
+Set `NEXT_PUBLIC_DEMO_MODE=1` in `.env.local` and restart. `/login` shows one-click
+fixed accounts (Dispatcher, Manager, Admin, Driver, Client). Demo sessions use an
+httpOnly cookie and local state only — they never create a Supabase session.
+
+> Demo mode bypasses Supabase Auth. Never enable it on a deployment with real data.
+
+### Option B — Supabase Auth (production path)
+
+1. Create a project at https://supabase.com
+2. Copy `.env.example` to `.env.local` and fill in `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+3. In Supabase SQL editor, run `supabase/schema.sql` (safe to re-run: creates `profiles` + enum role,
+   RLS policies, scoped tables, and all server-enforced functions; migrates older versions in place)
+4. In Auth > Users, create one fixed user per role (tick **Auto confirm user**), then insert matching
+   `profiles` rows (seed block in `schema.sql`):
+   - `dispatcher@nbmed.test` — Dispatcher
+   - `manager@nbmed.test` — Manager
+   - `admin@nbmed.test` — Admin
+   - `jordan@nbmed.test` — Driver, `driver_idx 0`
+   - `client@nbmed.test` — Client, `client_idx 0`
+5. Sign in as Manager or Admin and click **Reset demo** (footer) once — this seeds the server-side
+   drivers, clients, contracts, orders and settings. `npm run dev` → `/` landing, `/login` sign-in,
+   `/app` workspace. With neither option configured, `/login` and `/app` render setup notices.
+
+## Run
+
+```bash
+npm install
+npm run dev      # http://localhost:3000
+npm run build && npm start
+```
+
+Demo mode seeds locally (`localStorage nb.review.v2`) and never touches Supabase. With Supabase
+configured, state lives in Postgres and is synced through `/api/*` on every action; the old
+`app_state` snapshot sync is retired. Still ahead (see BRD/T-spec): private photo storage with
+short-lived targets, offline queue with stable IDs, live updates, and production settlement.

@@ -1,0 +1,354 @@
+"use client";
+import { useState } from "react";
+import { useStore } from "@/lib/store";
+import { can } from "@/lib/auth";
+import { DEALS, STAFF, TESTS, WINTER_EXAMPLE, money, sum } from "@/lib/seed";
+import { Avatar, Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
+import { ReadinessEditor } from "./Driver";
+
+export function Financials() {
+  const { db, role, driverIdx, serverMode } = useStore();
+  if (!can(role, "financials", db.financial))
+    return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Order values are restricted to Admin, or Manager when enabled.</p></Card>;
+  const isDriver = role === "Driver";
+  // Server mode returns the driver's 70% share as the value already.
+  const share = isDriver && !serverMode ? 0.7 : 1;
+  const orders = isDriver ? db.orders.filter((o) => o.driver === driverIdx) : db.orders;
+  const open = orders.filter((o) => o.status !== "Delivered");
+  const done = orders.filter((o) => o.status === "Delivered");
+  return (
+    <div className="grid gap-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {[
+          ["Delivered value", money(sum(done, (o) => o.value) * share), `${done.length} stops`],
+          ["Open value", money(sum(open, (o) => o.value) * share), `${open.length} stops`],
+          ["Avg / stop", money(orders.length ? sum(orders, (o) => o.value) / orders.length : 0), `${orders.length} total`],
+        ].map(([l, v, h]) => (
+          <Card key={l} className="!p-4">
+            <div className="text-[12px] font-medium text-muted">{l}</div>
+            <div className="tnum text-[22px] font-bold tracking-tight">{v}</div>
+            <div className="text-[12px] text-muted">{h}</div>
+          </Card>
+        ))}
+      </div>
+      <Card className="!p-0 overflow-hidden">
+        <div className="p-4 sm:p-5">
+          <SectionHeader eyebrow="Ledger" title={isDriver ? "Driver earnings & mileage" : "Order values"} sub="Contract prices locked at submission" />
+        </div>
+        <div className="divide-y divide-ink/[0.07]">
+          {orders.map((o) => (
+            <div key={o.id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-bold">NB-{o.id} · {o.to}</div>
+                <div className="text-[12.5px] text-muted">{isDriver ? `${o.mi} route miles` : o.cargo}</div>
+              </div>
+              <StatusBadge status={o.status} />
+              <span className="tnum w-20 text-right text-sm font-bold">{money(o.value * share)}</span>
+            </div>
+          ))}
+          {orders.length === 0 && <div className="p-4"><EmptyState title="No orders" /></div>}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+export function Administration() {
+  const { db, role, setDriverOnline, setFinancial, setReminderInterval } = useStore();
+  const [editing, setEditing] = useState<number | null>(null);
+  if (!can(role, "admin"))
+    return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Fleet administration is restricted to Manager and Admin.</p></Card>;
+  return (
+    <div className="grid gap-4">
+      <Card className="!p-0 overflow-hidden">
+        <div className="p-4 sm:p-5">
+          <SectionHeader eyebrow="Workforce" title="Fleet accounts" sub={`${db.drivers.filter((d) => d.online).length} of ${db.drivers.length} online`} />
+        </div>
+        <div className="divide-y divide-ink/[0.07]">
+          {db.drivers.map((d, i) => (
+            <div key={d.name} className="px-4 py-3.5 sm:px-5">
+              <div className="flex flex-wrap items-center gap-3">
+                <Avatar name={d.name} size="sm" />
+                <div className="min-w-0 flex-1">
+                  <b className="block truncate text-sm">{d.name}</b>
+                  <span className="text-[12.5px] text-muted">{d.car} · {d.cap} totes · {d.lift} lb</span>
+                </div>
+                <span className={`badge ${d.online ? "badge-green" : "badge-gray"}`}>{d.online ? "● Online" : "○ Offline"}</span>
+                <div className="flex gap-2">
+                  <button className="btn btn-sm" onClick={() => { void setDriverOnline(i, !d.online); }}>
+                    {d.online ? "Go offline" : "Activate"}
+                  </button>
+                  <button className="btn btn-sm" onClick={() => setEditing(editing === i ? null : i)}>Edit</button>
+                </div>
+              </div>
+              {editing === i && (
+                <div className="mt-3 rounded-xl bg-sand p-3"><ReadinessEditor index={i} onDone={() => setEditing(null)} /></div>
+              )}
+            </div>
+          ))}
+        </div>
+      </Card>
+      {role === "Admin" && (
+        <Card>
+          <SectionHeader eyebrow="Policy" title="Access & alert policy" />
+          <label className="mt-3 flex min-h-[48px] cursor-pointer items-center gap-2.5 rounded-xl bg-sand px-3.5 text-sm font-medium ring-1 ring-ink/10">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-pine-800"
+              checked={db.financial}
+              onChange={(e) => { void setFinancial(e.target.checked); }}
+            />
+            Manager can view order values
+          </label>
+          <p className="mt-3 flex items-center gap-2 text-sm">Reminder interval
+            <select
+              className="input !w-auto"
+              value={db.interval}
+              onChange={(e) => { void setReminderInterval(+e.target.value); }}
+            >
+              {[3, 5, 10].map((n) => <option key={n} value={n}>{n} minutes</option>)}
+            </select>
+          </p>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function profileId(role: string, driverIdx: number) {
+  return role === "Driver" ? "d" + driverIdx : role.toLowerCase();
+}
+
+export function TeamMessages() {
+  const { db, role, driverIdx, sendTeamMessage, markTeamRead } = useStore();
+  const me = profileId(role, driverIdx);
+  const canSend = can(role, "compose");
+  const [kind, setKind] = useState("Encouragement");
+  const [target, setTarget] = useState("all");
+  const [body, setBody] = useState("");
+  const [freq, setFreq] = useState("Send once");
+
+  const people: [string, string][] = [
+    ...db.drivers.map((d, i) => ["d" + i, d.name] as [string, string]),
+    ...STAFF,
+  ];
+  const audience: [string, string][] = [
+    ["all", "All staff"],
+    ["drivers", "All drivers"],
+    ["dispatchers", "All dispatchers"],
+    ["managers", "All managers"],
+    ...db.team.groups.map((g) => [g.id, g.name] as [string, string]),
+    ...people,
+  ];
+
+  const inbox = db.team.posts.filter((p) => p.to.includes(me));
+
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <Card className="!p-0 overflow-hidden">
+        <div className="p-4 sm:p-5">
+          <SectionHeader eyebrow="Team" title="Staff inbox" sub="Announcements live here — stop instructions go to Instructions." />
+        </div>
+        <div className="grid gap-2.5 p-4 pt-0 sm:p-5 sm:pt-0">
+          {inbox.map((p) => (
+            <div key={p.key} className="rounded-xl border border-ink/10 p-3.5 text-sm shadow-sm">
+              <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted">
+                <span className="rounded-full bg-pine-100 px-2 py-0.5 text-pine-800">{p.kind}</span>
+                <span className="truncate">{p.group} · {p.day}</span>
+              </div>
+              <p className="mt-1.5 leading-snug">{p.body}</p>
+              <div className="mt-2 flex items-center gap-2">
+                <small className="text-muted">From {p.sender}</small>
+                <span className="ml-auto">
+                  {p.read.includes(me) ? (
+                    <Badge>✓ Read</Badge>
+                  ) : (
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => { void markTeamRead(p.key); }}
+                    >
+                      Mark read
+                    </button>
+                  )}
+                </span>
+              </div>
+            </div>
+          ))}
+          {inbox.length === 0 && <EmptyState icon="✉" title="Inbox clear" body="Team updates and weather advisories will land here." />}
+        </div>
+      </Card>
+      <aside className="grid content-start gap-4">
+        {canSend && (
+          <Card>
+            <SectionHeader title="Compose message" />
+            <form
+              className="mt-3 grid gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!body.trim()) return;
+                void sendTeamMessage(kind, target, body, freq).then((ok) => {
+                  if (ok) setBody("");
+                });
+              }}
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <label className="grid gap-1.5 text-[13px] font-semibold">Type
+                  <select className="input" value={kind} onChange={(e) => setKind(e.target.value)}>
+                    <option>Encouragement</option>
+                    <option>General announcement</option>
+                    <option>Weather advisory</option>
+                  </select>
+                </label>
+                <label className="grid gap-1.5 text-[13px] font-semibold">Audience
+                  <select className="input" value={target} onChange={(e) => setTarget(e.target.value)}>
+                    {audience.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="grid gap-1.5 text-[13px] font-semibold">Message
+                <textarea className="input min-h-[96px]" required maxLength={1200} rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write a message for your team…" />
+              </label>
+              <button type="button" className="btn btn-sm" onClick={() => setBody(WINTER_EXAMPLE)}>❄ Insert winter advisory</button>
+              <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+                <label className="grid gap-1.5 text-[13px] font-semibold">Delivery
+                  <select className="input" value={freq} onChange={(e) => setFreq(e.target.value)}>
+                    <option>Send once</option>
+                    <option>Daily</option>
+                  </select>
+                </label>
+                <button className="btn btn-primary">Send</button>
+              </div>
+            </form>
+          </Card>
+        )}
+        <Card>
+          <SectionHeader title="Sent" sub={`${db.team.posts.filter((p) => p.sender === role).length} messages`} />
+          <div className="mt-2 grid gap-2 text-sm">
+            {db.team.posts.filter((p) => p.sender === role).map((p) => (
+              <div key={p.key} className="rounded-xl bg-sand p-2.5">
+                <b>{p.group}</b> <span className="line-clamp-2">{p.body}</span>
+                <p className="tnum mt-1 text-[12px] text-muted">{p.read.length} of {p.to.length} read · {p.day}</p>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink/10">
+                  <div className="h-full rounded-full bg-pine-700" style={{ width: `${p.to.length ? (p.read.length / p.to.length) * 100 : 0}%` }} />
+                </div>
+              </div>
+            ))}
+            {db.team.posts.filter((p) => p.sender === role).length === 0 && <p className="text-[13px] text-muted">No messages sent.</p>}
+          </div>
+        </Card>
+      </aside>
+    </div>
+  );
+}
+
+export function Benefits() {
+  const { db, role, driverIdx, setTeamFilter, toggleSavedBenefit } = useStore();
+  const me = profileId(role, driverIdx);
+  const saved = db.team.saved[me] || [];
+  const f = db.team.filter;
+  const list = DEALS.filter((d) => f === "All" || f === d.category || (f === "Saved" && saved.includes(d.id)));
+  return (
+    <div className="grid gap-4">
+      <Card>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+            <SectionHeader eyebrow="Perks" title="Driver benefits" sub="Company membership discounts & wash packages." />
+          <select
+            aria-label="Filter benefits"
+            className="input !w-auto"
+            value={f}
+            onChange={(e) => setTeamFilter(e.target.value)}
+          >
+            {["All", "Fuel", "Car wash", "Saved"].map((s) => <option key={s}>{s}</option>)}
+          </select>
+        </div>
+      </Card>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {list.map((d) => (
+          <Card key={d.id} className="card-hover">
+            <div className="flex items-center gap-2">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-lime-soft text-lg" aria-hidden>{d.category === "Fuel" ? "⛽" : "🧼"}</span>
+              <div>
+                <div className="label">{d.category}</div>
+                <h2 className="text-[16px] font-bold tracking-tight">{d.name}</h2>
+              </div>
+              {saved.includes(d.id) && <span className="badge badge-green ml-auto">★ Saved</span>}
+            </div>
+            <p className="mt-1 text-[13px] font-semibold">{d.place}</p>
+            <p className="mt-1 text-sm text-muted">{d.terms}</p>
+            <div className="mt-3 flex gap-2">
+              <button className="btn btn-sm flex-1" onClick={() => alert(`${d.name}\n${d.terms}\n${d.use}`)}>
+                View details
+              </button>
+              <button
+                className={`btn btn-sm flex-1 ${saved.includes(d.id) ? "" : "btn-primary"}`}
+                onClick={() => toggleSavedBenefit(d.id)}
+              >
+                {saved.includes(d.id) ? "Saved ✓" : "Save benefit"}
+              </button>
+            </div>
+          </Card>
+        ))}
+      </div>
+      {list.length === 0 && <Card><EmptyState icon="★" title="No saved benefits" body="Tap Save benefit to pin offers here for quick access at the pump." /></Card>}
+    </div>
+  );
+}
+
+export function ReviewChecklist() {
+  const { db, saveReviewNote } = useStore();
+  const done = TESTS.filter((_, i) => (db.notes[i]?.[0] ?? "Unverified") !== "Unverified").length;
+  const exportNotes = () => {
+    const txt = TESTS.map(([s], i) => [i + 1, s, ...((db.notes[i] || ["Unverified", ""]) as [string, string])].join(" · ")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([txt], { type: "text/plain" }));
+    a.download = "new-breed-review.txt";
+    a.click();
+  };
+  return (
+    <div className="grid gap-3">
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SectionHeader eyebrow={`Progress ${done}/${TESTS.length}`} title="Requirements review" sub="Exercise the workflows, record observations, export for the team." />
+          <button className="btn btn-sm" onClick={exportNotes}>⬇ Export findings</button>
+        </div>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-sand">
+          <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${(done / TESTS.length) * 100}%` }} />
+        </div>
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer rounded-lg bg-sand px-3 py-2 font-semibold">Scope notes</summary>
+          <p className="mt-2 text-[13px] leading-snug text-muted">Role accounts determine what each reviewer can verify. Location, travel times, custody evidence, payouts and reminders reflect the active workspace data. Background push, external camera metadata, multi-device sync, credential expiry, scoped groups, split manifests and settlement reconciliation require separate verification.</p>
+        </details>
+      </Card>
+      {TESTS.map(([s, result], i) => {
+        const st = (db.notes[i] || [])[0] || "Unverified";
+        return (
+          <Card key={i} className={st !== "Unverified" ? "!border-emerald-600/25" : ""}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="label">Test {i + 1} of {TESTS.length}</div>
+              {st !== "Unverified" && <span className="badge badge-green">✓ {st}</span>}
+            </div>
+            <h3 className="mt-1 text-[14.5px] font-bold leading-snug">{s}</h3>
+            <p className="mt-1 text-[13px] text-muted">{result}</p>
+            <div className="mt-3 grid gap-2 sm:grid-cols-[180px_1fr]">
+              <select
+                aria-label="Review status"
+                className="input"
+                value={st}
+                onChange={(e) => saveReviewNote(i, e.target.value, (db.notes[i] || [])[1] || "")}
+              >
+                {["Unverified", "Demonstrated", "Partial", "Absent"].map((x) => <option key={x}>{x}</option>)}
+              </select>
+              <input
+                aria-label="Review finding"
+                className="input"
+                placeholder="Evidence or gap…"
+                value={(db.notes[i] || [])[1] || ""}
+                onChange={(e) => saveReviewNote(i, (db.notes[i] || [])[0] || "Unverified", e.target.value)}
+              />
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}

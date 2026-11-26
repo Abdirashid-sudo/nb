@@ -1,0 +1,155 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  scroll-padding-top: 80px;
+}
+
+body {
+  @apply bg-sand text-ink antialiased;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  font-feature-settings: "cv11", "ss01";
+  text-rendering: optimizeLegibility;
+}
+
+.tnum { font-variant-numeric: tabular-nums; }
+
+@layer components {
+  /* ——— Buttons: 44–48px targets, visible focus, delivery-app hierarchy ——— */
+  .btn {
+    @apply inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-ink/10 bg-white px-4 py-2.5 text-sm font-semibold text-ink shadow-sm transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn:hover { @apply border-ink/20 bg-pine-50; }
+  .btn:focus-visible { @apply outline-none ring-2 ring-pine-800 ring-offset-2 ring-offset-white; }
+  .btn-primary {
+    @apply border-pine-800 bg-pine-800 text-white shadow-card;
+  }
+  .btn-primary:hover { @apply bg-pine-700 border-pine-700 text-white; }
+  .btn-danger {
+    @apply border-red-200 bg-red-50 text-red-800;
+  }
+  .btn-danger:hover { @apply border-red-300 bg-red-100 text-red-900; }
+  .btn-ghost {
+    @apply border-transparent bg-transparent shadow-none text-pine-800;
+  }
+  .btn-ghost:hover { @apply bg-pine-100 border-transparent; }
+  .btn-sm { @apply min-h-[36px] px-3 py-1.5 text-[13px] rounded-lg; }
+  .btn-lg { @apply min-h-[52px] px-5 text-[15px] rounded-xl; }
+
+  /* ——— Cards: 16px radius, 1px border, soft elevation (Bringg/Onfleet style) ——— */
+  .card {
+    @apply rounded-2xl border border-ink/[0.08] bg-white p-4 shadow-card sm:p-5;
+  }
+  .card-hover { @apply transition hover:border-ink/20 hover:shadow-pop; }
+  .card-pad0 { @apply p-0 overflow-hidden; }
+
+  .input {
+    @apply w-full min-h-[44px] rounded-xl border border-ink/15 bg-white px-3.5 py-2.5 text-[16px] text-ink placeholder:text-ink/40 shadow-sm transition sm:text-sm;
+  }
+  .input:hover { @apply border-ink/25; }
+  .input:focus { @apply outline-none border-pine-700 ring-2 ring-pine-800/20; }
+  select.input { @apply pr-9; }
+
+  .label {
+    @apply text-[11px] font-bold uppercase tracking-[0.12em] text-muted;
+  }
+
+  /* Tabs: underline with count pill — standard ops-console pattern */
+  .tab-btn {
+    @apply relative flex min-h-[48px] items-center gap-1.5 whitespace-nowrap px-1 py-3 text-sm font-medium text-ink/60 transition hover:text-ink;
+  }
+  .tab-btn::after {
+    content: "";
+    @apply absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-transparent transition;
+  }
+  .tab-btn-on { @apply text-pine-900 font-semibold; }
+  .tab-btn-on::after { @apply bg-pine-800; }
+  .tab-btn:focus-visible { @apply outline-none ring-2 ring-pine-800/40 ring-offset-2 ring-offset-sand; }
+  .tab-count {
+    @apply inline-flex min-w-[22px] items-center justify-center rounded-full bg-ink/[0.07] px-1.5 py-0.5 text-[11px] font-bold text-ink/70 tnum;
+  }
+  .tab-btn-on .tab-count { @apply bg-pine-800 text-white; }
+
+  /* Segmented workspace switcher */
+  .seg {
+    @apply flex items-center gap-0.5 rounded-xl bg-white/10 p-1 ring-1 ring-white/15;
+  }
+  .seg-btn {
+    @apply inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[13px] font-semibold text-white/70 transition hover:text-white;
+  }
+  .seg-btn-on { @apply bg-white text-pine-950 shadow-sm hover:text-pine-950; }
+
+  /* Status pills — semantic color per delivery state */
+  .badge {
+    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ring-1 ring-inset;
+  }
+  .badge-gray { @apply bg-slate-100 text-slate-700 ring-slate-600/15; }
+  .badge-blue { @apply bg-blue-50 text-blue-800 ring-blue-600/20; }
+  .badge-violet { @apply bg-violet-50 text-violet-800 ring-violet-600/20; }
+  .badge-green { @apply bg-emerald-50 text-emerald-800 ring-emerald-600/20; }
+  .badge-amber { @apply bg-amber-50 text-amber-900 ring-amber-600/25; }
+  .badge-red { @apply bg-red-50 text-red-800 ring-red-600/20; }
+  /* legacy compat */
+  .badge-warn { @apply bg-amber-50 text-amber-900 ring-amber-600/25; }
+
+  .dot { @apply inline-block h-2 w-2 rounded-full; }
+  .dot-live { @apply relative; }
+  .dot-live::after {
+    content: ""; @apply absolute -inset-1 rounded-full opacity-30 animate-ping;
+    background: currentColor;
+  }
+
+  .kpi-icon {
+    @apply grid h-9 w-9 shrink-0 place-items-center rounded-xl text-base;
+  }
+
+  .timeline-rail {
+    @apply absolute left-[15px] top-3 bottom-3 w-px bg-ink/10;
+  }
+
+  .row-hover { @apply transition hover:bg-pine-50/60; }
+
+  .section-title {
+    @apply text-[17px] font-bold tracking-tight text-ink sm:text-lg;
+  }
+  .section-sub {
+    @apply mt-0.5 text-[13px] leading-snug text-muted;
+  }
+}
+
+/* Bottom-sheet dialog on mobile, centered modal on desktop */
+.dialog-sheet {
+  width: min(600px, 100vw);
+  border-radius: 16px;
+  animation: sheet-up 0.22s ease-out;
+}
+@media (max-width: 640px) {
+  .dialog-sheet {
+    margin: 0;
+    margin-top: auto;
+    max-width: 100vw;
+    width: 100vw;
+    border-radius: 20px 20px 0 0;
+    max-height: 92dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@keyframes sheet-up {
+  from { transform: translateY(12px); opacity: 0.6; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog-sheet { animation: none; }
+}
+
+/* Thin scrollbars for tab rails */
+.nice-scroll::-webkit-scrollbar { height: 6px; }
+.nice-scroll::-webkit-scrollbar-thumb { background: rgba(20,38,37,.18); border-radius: 99px; }
