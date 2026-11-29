@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Header } from "@/components/Header";
 import { Stat } from "@/components/ui";
@@ -81,6 +82,12 @@ export default function DashboardPage() {
   const title =
     isClientRole(role) ? "Client portal"
     : isDriver ? "Driver workspace"
+    : tab === "Dispatch board" ? "Dispatch desk"
+    : tab;
+
+  // Breadcrumbs use the active section, not the generic workspace title.
+  const sectionLabel =
+    isClientRole(role) ? "Client portal"
     : tab === "Dispatch board" ? "Dispatch desk"
     : tab;
 
@@ -169,14 +176,21 @@ export default function DashboardPage() {
         {/* Page hero — compact ops-console style */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-5 sm:pt-7">
           <div className="min-w-0">
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
-              <span>Specialized network</span>
-              <span aria-hidden className="text-ink/30">/</span>
-              <span className="text-ink/70">{role}</span>
-              <span aria-hidden className="text-ink/30">/</span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-pine-100 px-2 py-0.5 text-[11px] font-bold text-pine-800">
-                <span className="dot bg-emerald-500" /> Fixed account · 10:30 AM
-              </span>
+            <nav aria-label="Breadcrumb" className="min-w-0">
+              <ol className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-muted">
+                <li className="shrink-0">
+                  <Link href="/app" className="transition hover:text-ink">Portal</Link>
+                </li>
+                <li aria-hidden className="shrink-0 text-ink/30">/</li>
+                <li className="shrink-0 text-ink/70">{role}</li>
+                <li aria-hidden className="shrink-0 text-ink/30">/</li>
+                <li className="min-w-0 truncate text-ink" aria-current="page" title={sectionLabel}>
+                  {sectionLabel}
+                </li>
+                <li className="ml-1 hidden shrink-0 items-center gap-1 rounded-full bg-pine-100 px-2 py-0.5 text-[11px] font-bold text-pine-800 md:inline-flex">
+                  <span className="dot bg-emerald-500" /> Fixed account · 10:30 AM
+                </li>
+              </ol>
             </nav>
             <h1 className="mt-1.5 text-[26px] font-bold leading-tight tracking-tight text-ink sm:text-[32px]">
               {title}
