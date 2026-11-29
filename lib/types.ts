@@ -160,6 +160,7 @@ export interface OrgUser {
   role: Role;
   status: AccountStatus;
   displayName: string | null;
+  organizationId?: string | null;
 }
 
 export interface DbShape {

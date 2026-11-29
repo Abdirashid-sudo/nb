@@ -1,0 +1,100 @@
+import { NextResponse } from "next/server";
+import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { generateAccountLink, isAdminConfigured, supabaseAdmin } from "@/lib/supabase-admin";
+import { sendClientInvitation } from "@/lib/email";
+
+const CLIENT_ROLES = ["Account Manager", "Account Supervisor", "Operational User"];
+
+export async function POST(req: Request) {
+  return withCaller(req, async (sb, ctx, body) => {
+    if (ctx.role !== "Admin") {
+      return NextResponse.json({ error: "Only an Administrator can add organization users." }, { status: 403 });
+    }
+
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const role = String(body.role ?? "");
+    const organizationId = String(body.organizationId ?? "");
+    const displayName = String(body.displayName ?? "").trim();
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
+    }
+    if (!CLIENT_ROLES.includes(role)) {
+      return NextResponse.json({ error: "Invalid client role." }, { status: 400 });
+    }
+    if (!organizationId) {
+      return NextResponse.json({ error: "Choose an organization." }, { status: 400 });
+    }
+
+    const admin = supabaseAdmin();
+    if (!admin || !isAdminConfigured()) {
+      return NextResponse.json(
+        { error: "Organization invitations require SUPABASE_SERVICE_ROLE_KEY to be configured." },
+        { status: 503 }
+      );
+    }
+
+    const { data: org, error: orgError } = await sb
+      .from("clients")
+      .select("id,name,status")
+      .eq("id", organizationId)
+      .maybeSingle();
+    if (orgError) return rpcErrorResponse(orgError);
+    if (!org) {
+      return NextResponse.json({ error: "Organization not found." }, { status: 404 });
+    }
+    if (org.status !== "active") {
+      return NextResponse.json({ error: "Approve the organization before adding users." }, { status: 409 });
+    }
+
+    const { data: existing, error: lookupError } = await admin
+      .from("profiles")
+      .select("id,account_type,organization_id")
+      .eq("email", email)
+      .maybeSingle();
+    if (lookupError) {
+      return NextResponse.json({ error: lookupError.message }, { status: 500 });
+    }
+    if (existing?.account_type === "staff") {
+      return NextResponse.json(
+        { error: "This email already belongs to an NB Courier staff account." },
+        { status: 409 }
+      );
+    }
+    if (existing?.organization_id && existing.organization_id !== organizationId) {
+      return NextResponse.json(
+        { error: "This user already belongs to another organization." },
+        { status: 409 }
+      );
+    }
+
+    const link = await generateAccountLink(email, displayName);
+    if (!link.userId) {
+      return NextResponse.json({ error: link.error }, { status: 400 });
+    }
+
+    const { error } = await sb.rpc("assign_organization_user", {
+      p_user_id: link.userId,
+      p_organization_id: organizationId,
+      p_role: role,
+    });
+    if (error) return rpcErrorResponse(error);
+
+    const emailResult = link.url
+      ? await sendClientInvitation({
+          to: email,
+          role,
+          organizationName: org.name as string,
+          displayName: displayName || undefined,
+          actionLink: link.url,
+        })
+      : { ok: false, skipped: true as const };
+
+    return NextResponse.json({
+      ok: true,
+      userId: link.userId,
+      invited: !!link.url,
+      emailSent: emailResult.ok,
+    });
+  });
+}

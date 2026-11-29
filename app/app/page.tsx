@@ -114,7 +114,7 @@ export default function DashboardPage() {
       case "Instructions": return <Instructions />;
       case "My ledger": return <Ledger driver />;
       case "Financials": return <Financials />;
-      case "Administration": return <Administration />;
+      case "Administration": return <Administration onAddClient={() => setDialog({ k: "register" })} />;
       case "Customized Service Arrangements": return <Contracts onManage={(i) => setDialog({ k: "manage", i })} />;
       case "Team messages": return <TeamMessages />;
       case "Driver benefits": return <Benefits />;

@@ -218,6 +218,7 @@ interface Store {
   reviewOrganization: (index: number, approve: boolean) => Promise<boolean>;
   setProfileStatus: (userId: string, status: AccountStatus) => Promise<boolean>;
   addStaffMember: (input: { email: string; role: Role; displayName?: string; driverIdx?: number | null }) => Promise<boolean>;
+  inviteClientUser: (input: { email: string; organizationId: string; role: Role; displayName?: string }) => Promise<boolean>;
   manageOrgUser: (userId: string, role: Role, status: AccountStatus) => Promise<boolean>;
   setFinancial: (v: boolean) => Promise<boolean>;
   setReminderInterval: (v: number) => Promise<boolean>;
@@ -757,6 +758,36 @@ export function StoreProvider({
     [refresh]
   );
 
+  const inviteClientUser = useCallback(
+    async (input: { email: string; organizationId: string; role: Role; displayName?: string }): Promise<boolean> => {
+      if (!SERVER_MODE) {
+        setNotice("Organization invitations require Supabase and SUPABASE_SERVICE_ROLE_KEY.");
+        return false;
+      }
+      try {
+        const r = await fetch("/api/admin/client-users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        });
+        const j = (await r.json().catch(() => ({}))) as { error?: string; emailSent?: boolean };
+        if (!r.ok || j.error) {
+          setNotice(typeof j.error === "string" ? j.error : "Could not invite organization user.");
+          return false;
+        }
+        if (j.emailSent === false) {
+          setNotice("Organization user created, but the invitation email could not be sent.");
+        }
+        await refresh();
+        return true;
+      } catch {
+        setNotice("Network error. Check your connection and try again.");
+        return false;
+      }
+    },
+    [refresh]
+  );
+
   const manageOrgUser = useCallback(
     async (userId: string, role: Role, status: AccountStatus): Promise<boolean> => {
       if (SERVER_MODE) return call("/api/org/users", { userId, role, status });
@@ -960,6 +991,7 @@ export function StoreProvider({
       reviewOrganization,
       setProfileStatus,
       addStaffMember,
+      inviteClientUser,
       manageOrgUser,
       setFinancial,
       setReminderInterval,
@@ -975,7 +1007,7 @@ export function StoreProvider({
       activeOrder, ready, notice, dismissNotice, refresh, assignDriver, sendInstruction,
       ackInstruction, resolveCase, reviewProof, confirmPickup, captureProof,
       requestAssistance, submitRequest, quickOrder, setDriverOnline, saveReadiness,
-      setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, addStaffMember, manageOrgUser, setFinancial, setReminderInterval,
+      setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, addStaffMember, inviteClientUser, manageOrgUser, setFinancial, setReminderInterval,
       sendTeamMessage, markTeamRead, setTeamFilter, toggleSavedBenefit,
       saveReviewNote, resetDemo,
     ]

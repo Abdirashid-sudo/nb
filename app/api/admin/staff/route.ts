@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { rpcErrorResponse, withCaller } from "@/lib/server-state";
-import { supabaseAdmin } from "@/lib/supabase-admin";
+import { generateAccountLink, isAdminConfigured, supabaseAdmin } from "@/lib/supabase-admin";
 import { sendStaffInvitation } from "@/lib/email";
 
 const STAFF_ROLES = ["Admin", "Manager", "Dispatcher", "Driver"];
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     }
 
     const admin = supabaseAdmin();
-    if (!admin) {
+    if (!admin || !isAdminConfigured()) {
       return NextResponse.json(
         { error: "Staff invitations require SUPABASE_SERVICE_ROLE_KEY to be configured." },
         { status: 503 }
@@ -54,64 +54,33 @@ export async function POST(req: Request) {
       );
     }
 
-    const actionLink = await invitationLink(admin, email, displayName);
-    if (!actionLink.userId) {
-      return NextResponse.json({ error: actionLink.error }, { status: 400 });
+    const link = await generateAccountLink(email, displayName);
+    if (!link.userId) {
+      return NextResponse.json({ error: link.error }, { status: 400 });
     }
 
     const { error } = await sb.rpc("upsert_staff_profile", {
-      p_user_id: actionLink.userId,
+      p_user_id: link.userId,
       p_role: role,
       p_display_name: displayName,
       p_driver_idx: driverIdx,
     });
     if (error) return rpcErrorResponse(error);
 
-    const emailResult = actionLink.url
+    const emailResult = link.url
       ? await sendStaffInvitation({
           to: email,
           role,
           displayName: displayName || undefined,
-          actionLink: actionLink.url,
+          actionLink: link.url,
         })
       : { ok: false, skipped: true as const };
 
     return NextResponse.json({
       ok: true,
-      userId: actionLink.userId,
-      invited: !!actionLink.url,
+      userId: link.userId,
+      invited: !!link.url,
       emailSent: emailResult.ok,
     });
   });
-}
-
-async function invitationLink(
-  admin: NonNullable<ReturnType<typeof supabaseAdmin>>,
-  email: string,
-  displayName: string
-): Promise<{ userId?: string; url?: string; error?: string }> {
-  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
-  const redirectTo = `${appUrl}/set-password`;
-  const data = displayName ? { display_name: displayName } : undefined;
-
-  const invite = await admin.auth.admin.generateLink({
-    type: "invite",
-    email,
-    options: { redirectTo, data },
-  });
-  if (!invite.error && invite.data?.user) {
-    return { userId: invite.data.user.id, url: invite.data.properties?.action_link };
-  }
-
-  // The user may already exist in Supabase Auth; send a recovery link instead.
-  const recovery = await admin.auth.admin.generateLink({
-    type: "recovery",
-    email,
-    options: { redirectTo },
-  });
-  if (!recovery.error && recovery.data?.user) {
-    return { userId: recovery.data.user.id, url: recovery.data.properties?.action_link };
-  }
-
-  return { error: recovery.error?.message || invite.error?.message || "Could not create invitation." };
 }

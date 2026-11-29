@@ -91,6 +91,20 @@ httpOnly cookie and local state only — they never create a Supabase session.
    drivers, clients, contracts, orders and settings. `npm run dev` → `/` landing, `/login` sign-in,
    `/app` workspace. With neither option configured, `/login` and `/app` render setup notices.
 
+### Administration dashboard
+
+Administrators get an account overview, staff invitations, organization approvals,
+organization-user invitations, and status controls:
+
+- **Invite staff member** → `POST /api/admin/staff`
+- **Add organization** → pending client organization, then approve it
+- **Invite organization user** → `POST /api/admin/client-users`
+- Status selectors for staff and organization users (`active`, `pending`,
+  `suspended`, `deactivated`) → `POST /api/admin/profiles/status`
+
+Managers only see fleet administration; Dispatchers, Drivers and client roles
+never receive the Administration tab.
+
 ### Adding staff from the app
 
 Administrators can use **Administration → Invite staff member** (`POST /api/admin/staff`).
@@ -132,6 +146,7 @@ unconfigured or a send fails. Without `RESEND_API_KEY`, sends are logged and ski
 ```bash
 npm install
 npm run dev      # http://localhost:3000
+npm test         # role/permission, seed, demo and schema contract tests
 npm run build && npm start
 ```
 

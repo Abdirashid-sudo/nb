@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { can } from "@/lib/auth";
-import type { Role } from "@/lib/types";
+import type { AccountStatus, Role } from "@/lib/types";
 import { DEALS, STAFF, TESTS, WINTER_EXAMPLE, money, sum } from "@/lib/seed";
 import { Avatar, Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
 import { ReadinessEditor } from "./Driver";
@@ -54,13 +54,57 @@ export function Financials() {
   );
 }
 
-export function Administration() {
-  const { db, role, setDriverOnline, setFinancial, setReminderInterval, reviewOrganization, setProfileStatus } = useStore();
+export function Administration({ onAddClient }: { onAddClient?: () => void } = {}) {
+  const {
+    db, role, setDriverOnline, setFinancial, setReminderInterval,
+    reviewOrganization, setProfileStatus, inviteClientUser,
+  } = useStore();
   const [editing, setEditing] = useState<number | null>(null);
   if (!can(role, "admin"))
     return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Fleet administration is restricted to Manager and Admin.</p></Card>;
+
+  const staffMembers = (db.staff ?? []).filter((m) => m.accountType === "staff");
+  const profileClients = (db.staff ?? []).filter((m) => m.accountType === "client");
+  const clientUsers = profileClients.length > 0
+    ? profileClients
+    : (db.orgUsers ?? []).map((u) => ({
+        id: u.id,
+        email: u.email,
+        role: u.role,
+        accountType: "client" as const,
+        status: u.status,
+        organizationId: u.organizationId ?? null,
+        displayName: u.displayName,
+      }));
+  const pendingOrgs = db.clients.filter((c) => (c.status ?? (c.active ? "active" : "pending")) === "pending");
+  const activeOrgs = db.clients.filter((c) => (c.status ?? (c.active ? "active" : "pending")) === "active");
+  const suspendedCount = [...staffMembers, ...clientUsers].filter((m) => m.status !== "active").length;
+
   return (
     <div className="grid gap-4">
+      {role === "Admin" && (
+        <Card>
+          <SectionHeader
+            eyebrow="Account overview"
+            title="Access control"
+            sub="Staff, client organizations, approvals and suspended accounts."
+          />
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {[
+              ["Staff accounts", String(staffMembers.length), `${staffMembers.filter((m) => m.status === "active").length} active`],
+              ["Client organizations", String(activeOrgs.length), `${db.clients.length} total`],
+              ["Pending approvals", String(pendingOrgs.length), pendingOrgs.length ? "Needs review" : "All clear"],
+              ["Restricted", String(suspendedCount), "Suspended or deactivated"],
+            ].map(([label, value, hint]) => (
+              <div key={label} className="rounded-xl border border-ink/10 bg-sand/60 p-3">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-muted">{label}</div>
+                <div className="tnum mt-1 text-[22px] font-bold leading-none">{value}</div>
+                <div className="mt-1 text-[11.5px] text-muted">{hint}</div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
       <Card className="!p-0 overflow-hidden">
         <div className="p-4 sm:p-5">
           <SectionHeader eyebrow="Workforce" title="Fleet accounts" sub={`${db.drivers.filter((d) => d.online).length} of ${db.drivers.length} online`} />
@@ -115,11 +159,13 @@ export function Administration() {
       {role === "Admin" && (
         <>
           <StaffInviteForm />
+          <ClientUserInviteForm organizations={activeOrgs} />
           <Card>
             <SectionHeader
               eyebrow="Client organizations"
               title="Registration approvals"
               sub="Approve a pending organization before its users can access the workspace."
+              action={onAddClient ? <button className="btn btn-sm" onClick={onAddClient}>+ Add organization</button> : undefined}
             />
             <div className="mt-3 grid gap-2.5">
               {db.clients
@@ -140,10 +186,26 @@ export function Administration() {
                     <button className="btn btn-sm" onClick={() => { void reviewOrganization(i, false); }}>Reject</button>
                   </div>
                 ))}
-              {db.clients.every((c) => (c.status ?? (c.active ? "active" : "pending")) !== "pending") && (
+              {pendingOrgs.length === 0 && (
                 <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No organizations pending review.</p>
               )}
             </div>
+            {activeOrgs.length > 0 && (
+              <div className="mt-3 border-t border-ink/[0.07] pt-3">
+                <div className="label">Approved organizations</div>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {activeOrgs.map((c) => (
+                    <div key={c.id ?? c.name} className="flex items-center gap-2 rounded-xl bg-sand px-3 py-2 text-[13px]">
+                      <span className="truncate font-semibold">{c.name}</span>
+                      <Badge tone="green">active</Badge>
+                      <span className="ml-auto shrink-0 text-muted">
+                        {clientUsers.filter((u) => u.organizationId === c.id).length} users
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </Card>
           <Card>
             <SectionHeader
@@ -152,22 +214,55 @@ export function Administration() {
               sub="Activate or suspend internal NB Courier staff accounts."
             />
             <div className="mt-3 grid gap-2.5">
-              {(db.staff ?? []).filter((m) => m.accountType === "staff").map((m) => (
+              {staffMembers.map((m) => (
                 <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-sm">
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-bold">{m.displayName || m.email}</div>
                     <div className="truncate text-[12.5px] text-muted">{m.role} · {m.email}</div>
                   </div>
                   <Badge tone={m.status === "active" ? "green" : m.status === "pending" ? "amber" : "red"}>{m.status}</Badge>
-                  {m.status === "active" ? (
-                    <button className="btn btn-sm" onClick={() => { void setProfileStatus(m.id, "suspended"); }}>Suspend</button>
-                  ) : (
-                    <button className="btn btn-sm" onClick={() => { void setProfileStatus(m.id, "active"); }}>Activate</button>
-                  )}
+                  <AccountStatusSelect
+                    value={m.status}
+                    email={m.email}
+                    onChange={(status) => { void setProfileStatus(m.id, status); }}
+                  />
                 </div>
               ))}
-              {(db.staff ?? []).length === 0 && (
+              {staffMembers.length === 0 && (
                 <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No staff accounts loaded.</p>
+              )}
+            </div>
+          </Card>
+          <Card>
+            <SectionHeader
+              eyebrow="Client organizations"
+              title="Organization users"
+              sub="Users attached to client organizations and their access state."
+            />
+            <div className="mt-3 grid gap-2.5">
+              {clientUsers.map((m) => {
+                const org = db.clients.find((c) => c.id === m.organizationId);
+                return (
+                  <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-bold">{m.displayName || m.email}</div>
+                      <div className="truncate text-[12.5px] text-muted">
+                        {m.role} · {m.email}{org ? ` · ${org.name}` : ""}
+                      </div>
+                    </div>
+                    <Badge tone={m.status === "active" ? "green" : m.status === "pending" ? "amber" : "red"}>{m.status}</Badge>
+                    <AccountStatusSelect
+                      value={m.status}
+                      email={m.email}
+                      onChange={(status) => { void setProfileStatus(m.id, status); }}
+                    />
+                  </div>
+                );
+              })}
+              {clientUsers.length === 0 && (
+                <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">
+                  No organization users yet. Approve an organization, then invite its first user.
+                </p>
               )}
             </div>
           </Card>
@@ -178,6 +273,30 @@ export function Administration() {
 }
 
 const STAFF_ROLE_OPTIONS: Role[] = ["Admin", "Manager", "Dispatcher", "Driver"];
+const ACCOUNT_STATUS_OPTIONS: AccountStatus[] = ["active", "pending", "suspended", "deactivated"];
+
+function AccountStatusSelect({
+  value,
+  email,
+  onChange,
+}: {
+  value: AccountStatus;
+  email: string;
+  onChange: (status: AccountStatus) => void;
+}) {
+  return (
+    <select
+      className="input !min-h-[36px] !w-auto text-[13px]"
+      value={value}
+      aria-label={`Status for ${email}`}
+      onChange={(event) => onChange(event.target.value as AccountStatus)}
+    >
+      {ACCOUNT_STATUS_OPTIONS.map((status) => (
+        <option key={status} value={status}>{status}</option>
+      ))}
+    </select>
+  );
+}
 
 function StaffInviteForm() {
   const { addStaffMember } = useStore();
@@ -239,6 +358,94 @@ function StaffInviteForm() {
         )}
         <button className="btn btn-primary sm:col-span-2" type="submit" disabled={busy} aria-busy={busy}>
           {busy ? "Sending invitation…" : "Create staff account"}
+        </button>
+        <p className="text-[12px] text-muted sm:col-span-2">
+          Requires Supabase Auth plus a server-only <code>SUPABASE_SERVICE_ROLE_KEY</code>.
+          The invitation link is emailed through Resend.
+        </p>
+      </form>
+    </Card>
+  );
+}
+
+const CLIENT_ROLE_OPTIONS: Role[] = ["Account Manager", "Account Supervisor", "Operational User"];
+
+function ClientUserInviteForm({ organizations }: { organizations: { id?: string; name: string }[] }) {
+  const { inviteClientUser } = useStore();
+  const withIds = organizations.filter((o): o is { id: string; name: string } => !!o.id);
+  const [organizationId, setOrganizationId] = useState(withIds[0]?.id ?? "");
+  const selectedOrgId = withIds.some((o) => o.id === organizationId) ? organizationId : withIds[0]?.id ?? "";
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [role, setRole] = useState<Role>("Operational User");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState("");
+
+  if (withIds.length === 0) {
+    return (
+      <Card>
+        <SectionHeader
+          eyebrow="Client organizations"
+          title="Invite organization user"
+          sub="Approve an organization first, then add its Account Manager, Supervisor or Operational Users."
+        />
+        <p className="mt-3 rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">
+          No approved organizations are available yet.
+        </p>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <SectionHeader
+        eyebrow="Client organizations"
+        title="Invite organization user"
+        sub="Attach a person to an approved organization and email their invitation."
+      />
+      <form
+        className="mt-3 grid gap-3 sm:grid-cols-2"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setSent("");
+          setBusy(true);
+          const ok = await inviteClientUser({
+            email: email.trim(),
+            organizationId: selectedOrgId,
+            role,
+            displayName: displayName.trim(),
+          });
+          setBusy(false);
+          if (ok) {
+            setSent(`Invitation sent to ${email.trim()}.`);
+            setEmail("");
+            setDisplayName("");
+          }
+        }}
+      >
+        <label className="grid gap-1.5 text-sm font-semibold">Organization
+          <select className="input" value={selectedOrgId} onChange={(e) => setOrganizationId(e.target.value)}>
+            {withIds.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Role
+          <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            {CLIENT_ROLE_OPTIONS.map((option) => <option key={option}>{option}</option>)}
+          </select>
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Work email
+          <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@organization.org" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Display name
+          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="e.g. Alex Morgan" />
+        </label>
+        {sent && (
+          <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-600/20 sm:col-span-2">
+            {sent}
+          </p>
+        )}
+        <button className="btn btn-primary sm:col-span-2" type="submit" disabled={busy} aria-busy={busy}>
+          {busy ? "Sending invitation…" : "Create organization user"}
         </button>
         <p className="text-[12px] text-muted sm:col-span-2">
           Requires Supabase Auth plus a server-only <code>SUPABASE_SERVICE_ROLE_KEY</code>.

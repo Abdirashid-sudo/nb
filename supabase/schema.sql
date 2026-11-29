@@ -1387,6 +1387,9 @@ begin
   if p_user_id = auth.uid() and p_status <> 'active' then
     raise exception 'bad_request:You cannot suspend your own account';
   end if;
+  if p_user_id = auth.uid() and p_role <> 'Account Manager' then
+    raise exception 'bad_request:You cannot change your own role';
+  end if;
   update public.profiles
     set role = p_role::user_role, status = p_status
     where id = p_user_id and organization_id = v_org;

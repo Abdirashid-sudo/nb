@@ -217,3 +217,37 @@ export async function sendStaffInvitation(input: {
     ),
   });
 }
+
+export async function sendClientInvitation(input: {
+  to: string;
+  role: string;
+  organizationName: string;
+  displayName?: string;
+  actionLink: string;
+}): Promise<SendResult> {
+  const greeting = input.displayName ? `Hi ${input.displayName},` : "Hello,";
+  return sendEmail({
+    to: input.to,
+    subject: `You're invited to ${input.organizationName} on NB Courier`,
+    text: [
+      greeting,
+      "",
+      `${input.organizationName} added you to their NB Courier account as a ${input.role}.`,
+      "Use the link below to accept the invitation and set your password.",
+      "",
+      input.actionLink,
+      "",
+      "If you were not expecting this invitation, you can ignore this message.",
+      "",
+      "NB Courier",
+    ].join("\n"),
+    html: layout(
+      "You're invited to NB Courier",
+      `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${escapeHtml(greeting)}</p>
+       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;"><strong>${escapeHtml(input.organizationName)}</strong> added you to their NB Courier account as a <strong>${escapeHtml(input.role)}</strong>.</p>
+       <p style="margin:0 0 16px;font-size:14px;line-height:1.6;">Use the button below to accept the invitation and set your password. The link is time-limited.</p>
+       <p style="margin:0 0 16px;"><a href="${escapeHtml(input.actionLink)}" style="display:inline-block;background:#1d4a45;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px;font-weight:600;">Accept invitation</a></p>
+       <p style="margin:0;font-size:12.5px;color:#5d7169;">If you were not expecting this invitation, you can ignore this message.</p>`
+    ),
+  });
+}
