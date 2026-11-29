@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
+import { isClientRole, type Role } from "@/lib/types";
 import { SITES, money } from "@/lib/seed";
 import { calculate } from "@/lib/pricing";
 import { Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
@@ -25,7 +26,7 @@ function TrackDots({ status }: { status: string }) {
 }
 
 export function ClientPortal({ onNew }: { onNew: () => void }) {
-  const { db, clientIndex, userEmail, setActiveOrder } = useStore();
+  const { db, role, clientIndex, userEmail, setActiveOrder, manageOrgUser } = useStore();
   const c = db.clients[clientIndex];
   if (!c) return <Card><EmptyState title="No clients yet" /></Card>;
   const orders = db.orders.filter((o) => o.account === clientIndex);
@@ -89,6 +90,47 @@ export function ClientPortal({ onNew }: { onNew: () => void }) {
           </div>
           <p className="mt-2 text-[12.5px] leading-snug text-muted">Customized pricing is locked at submission. Contact operations to change services or rates.</p>
         </Card>
+        {role === "Account Manager" && (
+          <Card>
+            <SectionHeader
+              eyebrow="Organization"
+              title="Team access"
+              sub="Manage roles and suspend access for users in your organization."
+            />
+            <div className="mt-3 grid gap-2">
+              {(db.orgUsers ?? []).map((u) => (
+                <div key={u.id} className="rounded-xl border border-ink/10 p-3 text-[13px]">
+                  <div className="flex items-center gap-2">
+                    <b className="truncate">{u.displayName || u.email}</b>
+                    <Badge tone={u.status === "active" ? "green" : "red"}>{u.status}</Badge>
+                  </div>
+                  <div className="mt-0.5 truncate text-muted">{u.email}</div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <select
+                      className="input !min-h-[36px] !w-auto text-[13px]"
+                      value={u.role}
+                      aria-label={`Role for ${u.email}`}
+                      onChange={(e) => { void manageOrgUser(u.id, e.target.value as Role, u.status); }}
+                    >
+                      <option>Account Manager</option>
+                      <option>Account Supervisor</option>
+                      <option>Operational User</option>
+                    </select>
+                    <button
+                      className="btn btn-sm"
+                      onClick={() => { void manageOrgUser(u.id, u.role, u.status === "active" ? "suspended" : "active"); }}
+                    >
+                      {u.status === "active" ? "Suspend" : "Activate"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {(db.orgUsers ?? []).length === 0 && (
+                <p className="text-[13px] text-muted">No organization users loaded.</p>
+              )}
+            </div>
+          </Card>
+        )}
         <Card>
           <SectionHeader title="How tracking works" />
           <ol className="mt-2 space-y-2 text-[13px] text-muted">
@@ -145,7 +187,7 @@ export function NewRequestForm({ onDone }: { onDone: () => void }) {
   const { db, clientIndex, submitRequest, role } = useStore();
   // Fixed account for clients; ops pick the order's account locally (not a global switcher).
   const firstActive = Math.max(0, db.clients.findIndex((x) => x.active));
-  const [accountIdx, setAccountIdx] = useState(role === "Client" ? clientIndex : firstActive);
+  const [accountIdx, setAccountIdx] = useState(isClientRole(role) ? clientIndex : firstActive);
   const c = db.clients[accountIdx];
   const [service, setService] = useState(Object.keys(c?.rates || {})[0] || "");
 
@@ -213,14 +255,14 @@ export function NewRequestForm({ onDone }: { onDone: () => void }) {
         });
       }}
     >
-      {role !== "Client" && (
+      {!isClientRole(role) && (
         <label className="grid gap-1.5 text-sm font-semibold">Client (order account)
           <select className="input" value={accountIdx} onChange={(e) => setAccountIdx(+e.target.value)}>
             {db.clients.map((x, i) => x.active ? <option key={x.name} value={i}>{x.name}</option> : null)}
           </select>
         </label>
       )}
-      {role === "Client" && <b className="text-sm">Ordering as {c.name} — fixed to your account.</b>}
+      {isClientRole(role) && <b className="text-sm">Ordering as {c.name} — fixed to your account.</b>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1.5 text-sm font-semibold">Customized service
           <select className="input" value={service} onChange={(e) => setService(e.target.value)}>

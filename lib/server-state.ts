@@ -1,11 +1,15 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { supabaseServer } from "./supabase-server";
-import type { DbShape, Role } from "./types";
+import { mapOrgUserRows, mapStaffRows } from "./account-mapping";
+import type { AccountStatus, AccountType, DbShape, Role } from "./types";
 
 export interface CallerCtx {
   userId: string;
   role: Role;
+  accountType: AccountType;
+  status: AccountStatus;
+  organizationId: string | null;
   driverIdx: number;
   clientIdx: number;
   email: string;
@@ -18,7 +22,7 @@ export async function callerContext(): Promise<
 > {
   const sb = supabaseServer();
   if (!sb) {
-    return { error: NextResponse.json({ error: "Supabase is not configured." }, { status: 503 }) };
+    return { error: NextResponse.json({ error: "Workspace isn't connected yet." }, { status: 503 }) };
   }
   const {
     data: { user },
@@ -28,17 +32,43 @@ export async function callerContext(): Promise<
   }
   const { data: profile, error } = await sb
     .from("profiles")
-    .select("role,email,display_name,driver_idx,client_idx")
+    .select("role,account_type,status,organization_id,email,display_name,driver_idx,client_idx")
     .eq("id", user.id)
     .single();
   if (error || !profile) {
     return { error: NextResponse.json({ error: "No workspace assigned." }, { status: 403 }) };
+  }
+  if (profile.status !== "active") {
+    return {
+      error: NextResponse.json(
+        { error: `This account is ${profile.status}. Contact your administrator.` },
+        { status: 403 }
+      ),
+    };
+  }
+  if (profile.account_type === "client" && profile.organization_id) {
+    const { data: org } = await sb
+      .from("clients")
+      .select("status")
+      .eq("id", profile.organization_id)
+      .maybeSingle();
+    if (!org || org.status !== "active") {
+      return {
+        error: NextResponse.json(
+          { error: "Your organization is awaiting approval." },
+          { status: 403 }
+        ),
+      };
+    }
   }
   return {
     sb,
     ctx: {
       userId: user.id,
       role: profile.role as Role,
+      accountType: (profile.account_type as AccountType) ?? "staff",
+      status: (profile.status as AccountStatus) ?? "active",
+      organizationId: (profile.organization_id as string | null) ?? null,
       driverIdx: Math.max(0, profile.driver_idx ?? 0),
       clientIdx: Math.max(0, profile.client_idx ?? 0),
       email: profile.email || user.email || "",
@@ -90,7 +120,7 @@ export function rpcErrorResponse(error: { message: string }): NextResponse {
   const m = error?.message || "";
   if (isSetupError(m)) {
     return NextResponse.json(
-      { error: "Workspace data isn't set up yet. Run the schema, then ask an admin to seed demo data." },
+      { error: "Workspace data isn't ready yet. Ask an administrator to finish setup." },
       { status: 503 }
     );
   }
@@ -115,10 +145,10 @@ export function rpcErrorResponse(error: { message: string }): NextResponse {
  * access policy flag is on.
  */
 export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<DbShape> {
-  const [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes] =
+  const [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes, staffRes, orgUsersRes] =
     await Promise.all([
       sb.from("drivers").select("slot,name,car,lift,cap,cool,online,uniform,clear").order("slot"),
-      sb.from("clients").select("id,slot,name,contact,active").order("slot"),
+      sb.from("clients").select("id,slot,name,contact,active,status,registration_email,registration_note").order("slot"),
       sb.from("client_rates").select("client_id,service,base,rate,return_mode,premium,basis,units,tier,discount"),
       sb.from("orders").select("*").order("id"),
       sb.from("order_events").select("order_id,actor,event,created_at").order("created_at"),
@@ -127,12 +157,14 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       sb.from("team_reads").select("post_id,reader"),
       sb.from("team_plans").select("id,audience,label,body,kind,sender"),
       sb.from("app_settings").select("financial,reminder_interval").eq("id", "global").maybeSingle(),
+      sb.rpc("list_profiles"),
+      sb.rpc("list_organization_users"),
     ]);
 
   for (const r of [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes]) {
     if (r.error) {
       if (isSetupError(r.error.message)) {
-        throw new Error("setup:Workspace data isn't set up yet. Run the schema, then ask an admin to seed demo data.");
+        throw new Error("setup:Workspace data isn't ready yet. Ask an administrator to finish setup.");
       }
       throw new Error(r.error.message);
     }
@@ -161,9 +193,14 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       }
     }
     return {
+      id: c.id as string,
+      slot: Number(c.slot),
       name: c.name as string,
       contact: (c.contact as string | null) ?? undefined,
       active: !!c.active,
+      status: (c.status as DbShape["clients"][number]["status"]) ?? (c.active ? "active" : "pending"),
+      registrationEmail: (c.registration_email as string | null) ?? undefined,
+      registrationNote: (c.registration_note as string | null) ?? undefined,
       rates,
     };
   });
@@ -248,7 +285,13 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
     sender: p.sender as string,
   }));
 
+  // The RPCs return jsonb with snake_case keys; map them to the client shape.
+  const staff = mapStaffRows(staffRes.data);
+  const orgUsers = mapOrgUserRows(orgUsersRes.data);
+
   return {
+    staff,
+    orgUsers,
     drivers: (driversRes.data ?? []).map((d) => ({
       name: d.name as string,
       car: d.car as string,

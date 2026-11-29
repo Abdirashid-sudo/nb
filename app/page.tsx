@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { FleetMap } from "@/components/ui";
 import { WhyWorkWith } from "@/components/WhyWorkWith";
+import { Logo } from "@/components/Logo";
 
 const SERVICES = [
   ["🧪", "Laboratory Specimens", "Transportation of laboratory samples, diagnostic materials and testing supplies between collection and testing facilities."],
@@ -22,18 +23,45 @@ const STEPS = [
 
 export default function LandingPage() {
   const [requested, setRequested] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState({ email: "", name: "", contact: "", note: "Account Manager" });
+
+  const registerOrganization = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/public/register-organization", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: form.name,
+          email: form.email,
+          contact: form.contact,
+          note: `Primary role: ${form.note}`,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok || json.error) {
+        setError(typeof json.error === "string" ? json.error : "Could not submit your registration.");
+        return;
+      }
+      setRequested(true);
+    } catch {
+      setError("Network error. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="min-h-dvh bg-sand">
       {/* Top nav */}
       <header className="sticky top-0 z-30 border-b border-ink/[0.08] bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1280px] items-center gap-3 px-4 py-3 sm:px-6">
-          <Link href="/" className="flex min-w-0 items-center gap-2.5">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-pine-950 text-xl font-black text-lime-soft">✚</span>
-            <span className="min-w-0 leading-tight">
-              <span className="block truncate text-[16px] font-bold tracking-tight">NB Courier</span>
-              <span className="block truncate text-[12px] text-muted">Specialized Medical Transportation</span>
-            </span>
+          <Link href="/" className="flex min-w-0 items-center" aria-label="NB Courier home">
+            <Logo className="h-11 w-auto sm:h-12" priority />
           </Link>
           <nav className="ml-auto hidden items-center gap-5 text-sm font-medium text-ink/70 md:flex" aria-label="Site">
             <a href="#services" className="hover:text-ink">Services</a>
@@ -232,9 +260,9 @@ export default function LandingPage() {
                 <div className="label">Create a Client Account</div>
                 <h2 className="mt-1 text-[24px] font-bold tracking-tight sm:text-[28px]">New to NB Courier?</h2>
                 <p className="mt-2 max-w-[52ch] text-[14px] leading-relaxed text-muted">
-                  Accounts are provisioned by role — operations, driver or client — with
-                  driver-to-vehicle and client-to-arrangement mapping set by an administrator.
-                  Tell us your facility and volume and we’ll set up fixed accounts for your team.
+                  Client organizations register here for review by an NB Courier administrator.
+                  Once approved, your Account Manager can sign in and manage your team.
+                  NB Courier staff accounts are provisioned internally and are not requested here.
                 </p>
                 <ul className="mt-4 space-y-2 text-[13.5px]">
                   {[["✓ Chain-of-custody confirmation", "Photo evidence gated to the approved stop"], ["✓ Customized pricing", "Rate cards locked at submission"], ["✓ Role-scoped access", "Financials and admin stay restricted"]].map(([t, d]) => (
@@ -246,10 +274,11 @@ export default function LandingPage() {
                 <div role="status" className="grid gap-3 rounded-2xl bg-sand p-5 text-center sm:p-6">
                   <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-100 text-xl text-emerald-800" aria-hidden>✓</span>
                   <div>
-                    <p className="text-[16px] font-bold">Request noted</p>
+                    <p className="text-[16px] font-bold">Registration submitted</p>
                     <p className="mt-1 text-[13px] text-muted">
-                      Thanks — an account manager will follow up and provision fixed
-                      role accounts for your team.
+                      Thanks — your organization is pending review. An NB Courier
+                      administrator will approve it, then your account manager can
+                      sign in and manage your team.
                     </p>
                   </div>
                   <div className="flex flex-col gap-2 sm:flex-row sm:justify-center">
@@ -258,24 +287,30 @@ export default function LandingPage() {
                   </div>
                 </div>
               ) : (
-                <form className="grid gap-3 rounded-2xl bg-sand p-4 sm:p-5" onSubmit={(e) => { e.preventDefault(); setRequested(true); }}>
+                <form className="grid gap-3 rounded-2xl bg-sand p-4 sm:p-5" onSubmit={registerOrganization}>
                   <label className="grid gap-1.5 text-sm font-semibold">Work email
-                    <input className="input" type="email" required placeholder="you@facility.org" />
+                    <input className="input" type="email" required placeholder="you@facility.org" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
                   </label>
                   <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="grid gap-1.5 text-sm font-semibold">Facility
-                      <input className="input" required placeholder="e.g. Valley hospital" />
+                    <label className="grid gap-1.5 text-sm font-semibold">Organization
+                      <input className="input" required placeholder="e.g. Valley hospital" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
                     </label>
-                    <label className="grid gap-1.5 text-sm font-semibold">Role needed
-                      <select className="input">
-                        <option>Client — request deliveries</option>
-                        <option>Operations — dispatch & manage</option>
-                        <option>Driver — run routes</option>
-                      </select>
+                    <label className="grid gap-1.5 text-sm font-semibold">Primary contact
+                      <input className="input" placeholder="Account manager name" value={form.contact} onChange={(e) => setForm((f) => ({ ...f, contact: e.target.value }))} />
                     </label>
                   </div>
-                  <button className="btn btn-primary btn-lg" type="submit">Create a Client Account</button>
-                  <p className="text-center text-[12px] text-muted">This form does not send anywhere yet. Already provisioned? <Link href="/login" className="font-bold text-pine-800 underline">Sign in</Link>.</p>
+                  <label className="grid gap-1.5 text-sm font-semibold">Primary role
+                    <select className="input" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}>
+                      <option>Account Manager</option>
+                      <option>Account Supervisor</option>
+                      <option>Operational User</option>
+                    </select>
+                  </label>
+                  {error && <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-3 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{error}</p>}
+                  <button className="btn btn-primary btn-lg" type="submit" disabled={submitting} aria-busy={submitting}>
+                    {submitting ? "Submitting…" : "Create a Client Account"}
+                  </button>
+                  <p className="text-center text-[12px] text-muted">Registrations are reviewed before access is granted. Already provisioned? <Link href="/login" className="font-bold text-pine-800 underline">Sign in</Link>.</p>
                 </form>
               )}
             </div>
@@ -285,11 +320,9 @@ export default function LandingPage() {
 
       <footer className="border-t border-ink/10 bg-white">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-3 px-4 py-5 text-[13px] text-muted sm:px-6">
-          <span className="inline-flex items-center gap-2 font-bold text-ink">
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-pine-950 text-sm font-black text-lime-soft">✚</span>
-            NB Courier
-          </span>
-          <span>· Specialized medical transportation</span>
+          <Link href="/" className="inline-flex items-center" aria-label="NB Courier home">
+            <Logo className="h-9 w-auto" />
+          </Link>
           <span className="ml-auto flex gap-2">
             <Link href="/login" className="btn btn-sm">Sign in</Link>
           </span>

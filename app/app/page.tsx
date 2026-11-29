@@ -8,8 +8,10 @@ import { ClientPortal, Contracts, NewRequestForm } from "@/components/Client";
 import { Administration, Benefits, Financials, ReviewChecklist, TeamMessages } from "@/components/Ops";
 import { OrderDialog, QuickOrderForm } from "@/components/OrderDialog";
 import { ManageContract, Modal, RegisterClient, TermsForm } from "@/components/AdminDialogs";
+import { GlobalBusy, Toasts } from "@/components/Feedback";
 import { useStore } from "@/lib/store";
 import { allowedTabs, can } from "@/lib/auth";
+import { isClientRole } from "@/lib/types";
 import { queue } from "@/lib/dispatch";
 import { money, sum, timeOf } from "@/lib/seed";
 
@@ -49,7 +51,7 @@ export default function DashboardPage() {
 
   // If the stored tab isn't allowed for this fixed role, fall back safely.
   useEffect(() => {
-    if (role === "Client") return;
+    if (isClientRole(role)) return;
     if (!tabs.includes(tab)) setTab(tabs[0] ?? "Dispatch board");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [role, tabs.join("|")]);
@@ -77,13 +79,13 @@ export default function DashboardPage() {
   };
 
   const title =
-    role === "Client" ? "Client portal"
+    isClientRole(role) ? "Client portal"
     : isDriver ? "Driver workspace"
     : tab === "Dispatch board" ? "Dispatch desk"
     : tab;
 
   const subtitle =
-    role === "Client" ? "Request, track and review medical deliveries"
+    isClientRole(role) ? "Request, track and review medical deliveries"
     : isDriver ? `${db.drivers[driverIdx]?.name ?? "Driver"} · ${routeQueue.length} stops · finish ~${timeOf(630 + sum(routeQueue, (o) => o.mins))}`
     : "Live orders, fleet and exceptions across the specialized network";
 
@@ -92,7 +94,7 @@ export default function DashboardPage() {
   const canOrderOps = can(role, "quick-order");
 
   const renderBody = () => {
-    if (role === "Client") return <ClientPortal onNew={() => setDialog({ k: "new-request" })} />;
+    if (isClientRole(role)) return <ClientPortal onNew={() => setDialog({ k: "new-request" })} />;
     // Server layout guarantees a profile; these guards stop forced-tab access.
     if (tab === "Financials" && !showFinancials)
       return <div className="card"><h2 className="section-title">Not authorized</h2><p className="section-sub">Order values are restricted to Admin, or Manager when enabled.</p></div>;
@@ -113,7 +115,7 @@ export default function DashboardPage() {
       case "Instructions": return <Instructions />;
       case "My ledger": return <Ledger driver />;
       case "Financials": return <Financials />;
-      case "Administration": return <Administration />;
+      case "Administration": return <Administration onAddClient={() => setDialog({ k: "register" })} />;
       case "Customized Service Arrangements": return <Contracts onManage={(i) => setDialog({ k: "manage", i })} />;
       case "Team messages": return <TeamMessages />;
       case "Driver benefits": return <Benefits />;
@@ -161,6 +163,7 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-dvh">
+      <GlobalBusy />
       <Header />
       <main className="mx-auto max-w-[1280px] px-4 pb-28 sm:px-6 sm:pb-12">
         {/* Page hero — compact ops-console style */}
@@ -181,7 +184,7 @@ export default function DashboardPage() {
             <p className="mt-0.5 max-w-[60ch] text-[13.5px] text-muted">{subtitle}</p>
           </div>
           <div className="flex w-full gap-2 sm:w-auto">
-            {role === "Client" ? (
+            {isClientRole(role) ? (
               <button className="btn btn-primary flex-1 sm:flex-none" onClick={() => setDialog({ k: "new-request" })}>+ New request</button>
             ) : isDriver ? null : (
               <>
@@ -201,7 +204,7 @@ export default function DashboardPage() {
           aria-label="Key metrics"
           className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-ink/[0.08] bg-white shadow-card [&>*]:border-ink/[0.07] max-sm:[&>*:nth-child(n+3)]:border-t max-sm:[&>*:nth-child(odd)]:border-r sm:grid-cols-4 sm:[&>*+*]:border-l"
         >
-          {role === "Client" ? (
+          {isClientRole(role) ? (
             <>
               <Stat label="Customized services" value={String(Object.keys(db.clients[clientIndex]?.rates || {}).length)} icon="◈" tone="blue" hint="Active rate cards" />
               <Stat label="Delivery stops" value={String(db.orders.filter((o) => o.account === clientIndex).length)} icon="📦" hint="This review period" />
@@ -226,7 +229,7 @@ export default function DashboardPage() {
         </section>
 
         {/* Tabs — only allowed tabs render */}
-        {tabs.length > 0 && role !== "Client" && (
+        {tabs.length > 0 && !isClientRole(role) && (
           <div className="sticky top-16 z-20 -mx-4 bg-sand/95 px-4 backdrop-blur sm:mx-0 sm:px-0">
             <div className="mt-3 flex gap-5 overflow-x-auto border-b border-ink/10 nice-scroll" role="tablist" aria-label="Workspace sections">
               {tabs.map((t) => {
@@ -263,8 +266,8 @@ export default function DashboardPage() {
         )}
 
         <footer className="mt-8 flex flex-wrap items-center gap-2 border-t border-ink/10 pt-4 text-[12.5px] text-muted">
-          {(!serverMode || can(role, "admin")) && (
-            <button className="btn btn-sm ml-auto" onClick={() => { if (confirm(serverMode ? "Reset workspace data? This reloads the canonical dataset." : "Reset demo data?")) { void s.resetDemo(); } }}>{serverMode ? "Reset workspace" : "Reset demo"}</button>
+          {!serverMode && (
+            <button className="btn btn-sm ml-auto" onClick={() => { if (confirm("Reset demo data?")) { void s.resetDemo(); } }}>Reset demo</button>
           )}
         </footer>
       </main>
@@ -299,6 +302,7 @@ export default function DashboardPage() {
       )}
 
       <OrderDialog />
+      <Toasts />
 
       {dialog?.k === "new-request" && (
           <Modal title="New delivery request" sub="Multi-stop pricing uses the client's customized service terms." onClose={() => setDialog(null)}>

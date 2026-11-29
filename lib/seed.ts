@@ -82,6 +82,17 @@ export function seedDb(): DbShape {
   });
 
   return {
+    staff: [
+      { id: "demo-admin", email: "admin@nbmed.test", role: "Admin", accountType: "staff", status: "active", organizationId: null, displayName: "Jamie · Admin" },
+      { id: "demo-manager", email: "manager@nbmed.test", role: "Manager", accountType: "staff", status: "active", organizationId: null, displayName: "Morgan · Manager" },
+      { id: "demo-dispatcher", email: "dispatcher@nbmed.test", role: "Dispatcher", accountType: "staff", status: "active", organizationId: null, displayName: "Taylor · Dispatcher" },
+      { id: "demo-driver", email: "jordan@nbmed.test", role: "Driver", accountType: "staff", status: "active", organizationId: null, displayName: "Jordan Lee" },
+    ],
+    orgUsers: [
+      { id: "demo-client-am", email: "client@nbmed.test", role: "Account Manager", status: "active", displayName: "North Valley Health", organizationId: "demo-north-valley" },
+      { id: "demo-client-sup", email: "supervisor@nbmed.test", role: "Account Supervisor", status: "active", displayName: "North Valley Health", organizationId: "demo-north-valley" },
+      { id: "demo-client-op", email: "operations@nbmed.test", role: "Operational User", status: "active", displayName: "North Valley Health", organizationId: "demo-north-valley" },
+    ],
     drivers,
     orders,
     msgs: [],
@@ -90,8 +101,10 @@ export function seedDb(): DbShape {
     financial: true,
     clients: [
       {
+        id: "demo-north-valley",
         name: "North Valley Health",
         active: true,
+        status: "active",
         // Rates match the seeded lane cargoes so client history and new
         // requests use the same customized services.
         rates: ["Surgical trays", "Specimen tubes", "Test kits", "Medical equipment", "Sealed results"].reduce(
@@ -100,8 +113,10 @@ export function seedDb(): DbShape {
         ),
       },
       {
+        id: "demo-national-diagnostics",
         name: "National Diagnostics",
         active: true,
+        status: "active",
         rates: {
           "Specimen tubes": { ...STANDARD_RATE, rate: 2, units: "Per trip" },
         },

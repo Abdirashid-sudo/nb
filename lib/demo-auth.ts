@@ -1,10 +1,14 @@
-import type { Role } from "./types";
+import type { AccountStatus, AccountType, Role } from "./types";
+import { isClientRole } from "./types";
 
 export const DEMO_COOKIE = "nb_demo_account";
 
 export interface DemoAccount {
   id: string;
   role: Role;
+  accountType: AccountType;
+  status: AccountStatus;
+  organizationId: string | null;
   email: string;
   displayName: string;
   driverIdx: number | null;
@@ -21,6 +25,9 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   {
     id: "dispatcher",
     role: "Dispatcher",
+    accountType: "staff",
+    status: "active",
+    organizationId: null,
     email: "dispatcher@nbmed.test",
     displayName: "Taylor · Dispatcher",
     driverIdx: null,
@@ -30,6 +37,9 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   {
     id: "manager",
     role: "Manager",
+    accountType: "staff",
+    status: "active",
+    organizationId: null,
     email: "manager@nbmed.test",
     displayName: "Morgan · Manager",
     driverIdx: null,
@@ -39,6 +49,9 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   {
     id: "admin",
     role: "Admin",
+    accountType: "staff",
+    status: "active",
+    organizationId: null,
     email: "admin@nbmed.test",
     displayName: "Jamie · Admin",
     driverIdx: null,
@@ -48,6 +61,9 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   {
     id: "driver-jordan",
     role: "Driver",
+    accountType: "staff",
+    status: "active",
+    organizationId: null,
     email: "jordan@nbmed.test",
     displayName: "Jordan Lee",
     driverIdx: 0,
@@ -56,12 +72,51 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
   },
   {
     id: "client-north-valley",
-    role: "Client",
+    role: "Account Manager",
+    accountType: "client",
+    status: "active",
+    organizationId: "demo-north-valley",
     email: "client@nbmed.test",
     displayName: "North Valley Health",
     driverIdx: null,
     clientIdx: 0,
-    blurb: "Request and track deliveries",
+    blurb: "Account Manager · request and track",
+  },
+  {
+    id: "client-supervisor",
+    role: "Account Supervisor",
+    accountType: "client",
+    status: "active",
+    organizationId: "demo-north-valley",
+    email: "supervisor@nbmed.test",
+    displayName: "North Valley Health",
+    driverIdx: null,
+    clientIdx: 0,
+    blurb: "Account Supervisor · coordinate and track",
+  },
+  {
+    id: "client-operations",
+    role: "Operational User",
+    accountType: "client",
+    status: "active",
+    organizationId: "demo-north-valley",
+    email: "operations@nbmed.test",
+    displayName: "North Valley Health",
+    driverIdx: null,
+    clientIdx: 0,
+    blurb: "Operational User · create requests",
+  },
+  {
+    id: "client-legacy",
+    role: "Client",
+    accountType: "client",
+    status: "active",
+    organizationId: "demo-north-valley",
+    email: "legacy@nbmed.test",
+    displayName: "North Valley Health",
+    driverIdx: null,
+    clientIdx: 0,
+    blurb: "Legacy client · request and track",
   },
 ];
 
@@ -71,6 +126,6 @@ export function demoAccountById(id: string | null | undefined) {
 
 export function demoTabFor(account: Pick<DemoAccount, "role">) {
   if (account.role === "Driver") return "My route";
-  if (account.role === "Client") return "Client portal";
+  if (isClientRole(account.role)) return "Client portal";
   return "Dispatch board";
 }

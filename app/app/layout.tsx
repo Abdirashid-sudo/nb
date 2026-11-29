@@ -5,10 +5,8 @@ import { supabaseServer } from "@/lib/supabase-server";
 import { isDemoMode } from "@/lib/supabase-config";
 import { DEMO_COOKIE, demoAccountById } from "@/lib/demo-auth";
 import { SignOutButton } from "@/components/SignOutButton";
-import type { Role } from "@/lib/types";
-import type { Profile } from "@/lib/auth";
-
-const VALID_ROLES: Role[] = ["Dispatcher", "Manager", "Admin", "Driver", "Client"];
+import { ALL_ROLES, type Profile } from "@/lib/auth";
+import type { AccountStatus, AccountType, Role } from "@/lib/types";
 
 function StoreShell({
   role,
@@ -16,6 +14,9 @@ function StoreShell({
   clientIdx,
   email,
   displayName,
+  accountType,
+  accountStatus,
+  organizationId,
   children,
 }: {
   role: Role;
@@ -23,6 +24,9 @@ function StoreShell({
   clientIdx: number;
   email: string;
   displayName: string;
+  accountType: AccountType;
+  accountStatus: AccountStatus;
+  organizationId: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -32,9 +36,33 @@ function StoreShell({
       initialClientIdx={clientIdx}
       userEmail={email}
       displayName={displayName}
+      accountType={accountType}
+      accountStatus={accountStatus}
+      organizationId={organizationId}
     >
       {children}
     </StoreProvider>
+  );
+}
+
+function AccessNotice({
+  label,
+  title,
+  children,
+}: {
+  label: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="mx-auto max-w-[640px] p-8">
+      <div className="card">
+        <div className="label">{label}</div>
+        <h1 className="section-title mt-1">{title}</h1>
+        <p className="section-sub">{children}</p>
+        <SignOutButton />
+      </div>
+    </div>
   );
 }
 
@@ -51,6 +79,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         clientIdx={Math.max(0, account.clientIdx ?? 0)}
         email={account.email}
         displayName={account.displayName}
+        accountType={account.accountType}
+        accountStatus={account.status}
+        organizationId={account.organizationId}
       >
         {children}
       </StoreShell>
@@ -76,24 +107,53 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const { data: profile } = await sb
     .from("profiles")
-    .select("id,email,role,display_name,driver_idx,client_idx")
+    .select("id,email,role,account_type,status,organization_id,display_name,driver_idx,client_idx")
     .eq("id", user.id)
     .single<Profile>();
 
-  if (!profile || !VALID_ROLES.includes(profile.role)) {
+  if (!profile || !ALL_ROLES.includes(profile.role)) {
     return (
-      <div className="mx-auto max-w-[640px] p-8">
-        <div className="card">
-          <div className="label">Access pending</div>
-          <h1 className="section-title mt-1">No workspace assigned</h1>
-          <p className="section-sub">
-            Signed in as {user.email}. Your account isn&apos;t linked to a workspace
-            yet — ask your administrator to assign your role, then sign in again.
-          </p>
-          <SignOutButton />
-        </div>
-      </div>
+      <AccessNotice label="Access pending" title="No workspace assigned">
+        Signed in as {user.email}. Your account isn&apos;t linked to a workspace
+        yet — ask your administrator to assign your role, then sign in again.
+      </AccessNotice>
     );
+  }
+
+  if (profile.status === "pending") {
+    return (
+      <AccessNotice label="Pending approval" title="Your account is awaiting approval">
+        Signed in as {user.email}. An NB Courier administrator must approve your
+        organization before the workspace opens.
+      </AccessNotice>
+    );
+  }
+
+  if (profile.status === "suspended" || profile.status === "deactivated") {
+    return (
+      <AccessNotice label="Account unavailable" title={`This account is ${profile.status}`}>
+        Signed in as {user.email}. Contact your administrator if you believe this
+        is a mistake.
+      </AccessNotice>
+    );
+  }
+
+  // Client organizations must be active before any protected data is shown.
+  if (profile.account_type === "client" && profile.organization_id) {
+    const { data: org } = await sb
+      .from("clients")
+      .select("status")
+      .eq("id", profile.organization_id)
+      .maybeSingle<{ status: AccountStatus }>();
+
+    if (!org || org.status !== "active") {
+      return (
+        <AccessNotice label="Pending approval" title="Your organization is awaiting approval">
+          Signed in as {user.email}. An NB Courier administrator must approve your
+          organization before the workspace opens.
+        </AccessNotice>
+      );
+    }
   }
 
   const driverIdx = Math.max(0, profile.driver_idx ?? 0);
@@ -106,6 +166,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       clientIdx={clientIdx}
       email={profile.email || user.email || ""}
       displayName={profile.display_name || ""}
+      accountType={profile.account_type ?? "staff"}
+      accountStatus={profile.status ?? "active"}
+      organizationId={profile.organization_id ?? null}
     >
       {children}
     </StoreShell>

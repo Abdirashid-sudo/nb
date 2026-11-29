@@ -251,7 +251,7 @@ export function FleetView({ driverOnly = false }: { driverOnly?: boolean }) {
             title="No fleet accounts yet"
             body={
               can(role, "admin")
-                ? "The workspace is empty. Use Reset workspace below to load the fleet."
+                ? "No fleet accounts have been added yet."
                 : "The workspace is empty. Ask a manager or admin to load the fleet."
             }
           />
