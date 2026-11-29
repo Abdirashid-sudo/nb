@@ -59,7 +59,7 @@ export function ManageContract({ index, onTerms }: { index: number; onTerms: (k:
     <div className="grid gap-2.5">
       <div className="flex items-center gap-2 rounded-xl bg-sand p-3 text-sm">
         <span className={`dot ${c.active ? "bg-emerald-500" : "bg-amber-500"}`} />
-        <span className="font-semibold">{c.active ? "Contract active" : "Pending activation"}</span>
+        <span className="font-semibold">{c.active ? "Arrangement active" : "Pending activation"}</span>
         <span className="ml-auto text-muted">{c.contact || "No contact on file"}</span>
       </div>
       {Object.keys(c.rates).map((s, k) => (
@@ -72,9 +72,9 @@ export function ManageContract({ index, onTerms }: { index: number; onTerms: (k:
         </div>
       ))}
       {Object.keys(c.rates).length === 0 && (
-        <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No services yet — add the first contracted service.</p>
+        <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No services yet — add the first customized service.</p>
       )}
-      <button className="btn border-dashed" onClick={() => onTerms(-1)}>+ Add contracted service</button>
+      <button className="btn border-dashed" onClick={() => onTerms(-1)}>+ Add customized service</button>
       {Object.keys(c.rates).length > 0 && (
         <button
           className="btn"

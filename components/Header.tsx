@@ -37,7 +37,7 @@ export function Header() {
           <span className="min-w-0 leading-tight">
             <span className="flex items-center gap-2">
               <span className="truncate text-[15px] font-bold tracking-tight sm:text-[17px]">
-                NB Med Courier
+                NB Courier
               </span>
               <span className="hidden rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/70 ring-1 ring-white/15 md:inline">
                 {workspace}

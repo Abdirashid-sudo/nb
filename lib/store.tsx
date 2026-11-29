@@ -464,17 +464,17 @@ export function StoreProvider({
           case "deliver":
             o.status = "Delivered";
             o.failed = false;
-            o.history.push(`Simulated at-stop proof captured and verified · ${stamp}`);
+            o.history.push(`Simulated at-stop confirmation captured and verified · ${stamp}`);
             break;
           case "offline_proof":
             o.status = "Pending review";
             o.failed = false;
-            o.history.push(`Offline proof queued · simulated sync required · ${stamp}`);
+            o.history.push(`Offline confirmation queued · simulated sync required · ${stamp}`);
             break;
           case "wrong_address":
             o.failed = false;
             o.issue = loc;
-            o.history.push(`Location mismatch · ordinary proof blocked · ${stamp}`);
+            o.history.push(`Location mismatch · ordinary confirmation blocked · ${stamp}`);
             break;
           case "camera_failed":
             o.failed = true;
@@ -527,7 +527,7 @@ export function StoreProvider({
       const c = db.clients[input.accountIdx];
       const terms = c?.rates[input.service];
       if (!c || !terms) {
-        setNotice("Choose a contracted service to price this request.");
+        setNotice("Choose a customized service to price this request.");
         return false;
       }
       const rows = calculate(input.origin, input.stops, terms);
@@ -561,7 +561,7 @@ export function StoreProvider({
             status: "Unassigned",
             urgent: false,
             issue: "",
-            history: [`Request ${id} · Stop ${i + 1} of ${rows.length} · Contract price recorded`],
+            history: [`Request ${id} · Stop ${i + 1} of ${rows.length} · Customized price recorded`],
           });
         });
       });

@@ -1,13 +1,13 @@
-# NB Med Courier — Next.js + Supabase Auth
+# NB Courier — Next.js + Supabase Auth
 
-Nationwide medical courier — landing page, Supabase Auth with fixed roles, and role-scoped workspaces.
+Specialized Medical Transportation — landing page, Supabase Auth with fixed roles, and role-scoped workspaces.
 With Supabase configured, all business reads are RLS-scoped and all writes go through
 server-enforced Postgres functions (assignment, pricing, state machine, financial filtering).
 
 ## Routes
 
-- `/` — public landing (services, how it works, coverage, request access)
-- `/login` — Supabase email/password sign-in; fixed accounts only, no self-registration
+- `/` — public landing (services, how it works, coverage, create a client account)
+- `/login` — Supabase email/password sign in; fixed accounts only, no self-registration
 - `/app` — protected dashboard; role comes from `public.profiles`, never from UI
 
 ## Stack
@@ -32,8 +32,8 @@ server-enforced Postgres functions (assignment, pricing, state machine, financia
   plus an audit event in one transaction. No service-role key is needed anywhere.
 - Financials: the API returns full values to Admin (and Manager when the access
   flag is on), the 70% share to drivers, and nothing to dispatchers. Admin/Manager-only:
-  Administration, Client contracts.
-- Order dialog: assignment, messaging, proof review and case resolve are ops-only (`isOps`).
+  Administration, Customized Service Arrangements.
+- Order dialog: assignment, messaging, delivery confirmation review and case resolve are ops-only (`isOps`).
 
 ## Auth setup
 

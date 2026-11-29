@@ -1,4 +1,4 @@
--- NB Med Courier — Supabase schema (Auth + RLS + server-enforced operations)
+-- NB Courier — Supabase schema (Auth + RLS + server-enforced operations)
 -- Run this in the Supabase SQL editor (or `supabase db push`).
 -- Safe to re-run: every statement is idempotent. Databases created by the
 -- earliest version of this file are migrated in place (text role column,

@@ -2,21 +2,22 @@
 import Link from "next/link";
 import { useState } from "react";
 import { FleetMap } from "@/components/ui";
+import { WhyWorkWith } from "@/components/WhyWorkWith";
 
 const SERVICES = [
-  ["🧪", "Specimens & labs", "Tubes, kits and sealed results with chain-of-custody at every handoff."],
-  ["🔧", "Surgical trays", "Lift-checked, tote-tracked movement between depots and surgical centers."],
-  ["❄", "Cold-chain", "Coolant-verified drivers for temperature-sensitive legs."],
-  ["⚡", "STAT & urgent", "Deadline-conflict checking before a driver is ever assigned."],
-  ["📸", "Proof of delivery", "At-stop photo evidence with review queue for exceptions."],
-  ["📋", "Client contracts", "Per-service rate cards — quoted prices lock at submission."],
+  ["🧪", "Laboratory Specimens", "Transportation of laboratory samples, diagnostic materials and testing supplies between collection and testing facilities."],
+  ["🔧", "Surgical Instruments & Trays", "Transportation between hospitals, surgical centers, equipment suppliers and sterilization facilities."],
+  ["❄", "Temperature-Sensitive Transport", "Coolant-verified drivers for temperature-sensitive legs."],
+  ["⚡", "Scheduled & Time-Sensitive Deliveries", "Deadline-conflict checking before a driver is ever assigned."],
+  ["📸", "Delivery Confirmation", "At-stop photo evidence with review queue for exceptions."],
+  ["📋", "Customized Service Arrangements", "Per-service rate cards — quoted prices lock at submission."],
 ];
 
 const STEPS = [
-  ["1", "Request", "Client or dispatch submits a multi-stop request with contract pricing."],
+  ["1", "Request", "Client or dispatch submits a multi-stop request with customized pricing."],
   ["2", "Assign", "Eligibility checks cooler, lift, capacity, clearance and deadlines."],
   ["3", "Track", "Live queue, driver route order, ETAs and instructions with acknowledgement."],
-  ["4", "Prove", "Photo evidence at the approved stop, reviewed before close-out."],
+  ["4", "Confirm", "Delivery confirmation at the approved stop, reviewed before close-out."],
 ];
 
 export default function LandingPage() {
@@ -30,8 +31,8 @@ export default function LandingPage() {
           <Link href="/" className="flex min-w-0 items-center gap-2.5">
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-pine-950 text-xl font-black text-lime-soft">✚</span>
             <span className="min-w-0 leading-tight">
-              <span className="block truncate text-[16px] font-bold tracking-tight">NB Med Courier</span>
-              <span className="block truncate text-[12px] text-muted">New Breed Medical Courier · Nationwide</span>
+              <span className="block truncate text-[16px] font-bold tracking-tight">NB Courier</span>
+              <span className="block truncate text-[12px] text-muted">Specialized Medical Transportation</span>
             </span>
           </Link>
           <nav className="ml-auto hidden items-center gap-5 text-sm font-medium text-ink/70 md:flex" aria-label="Site">
@@ -41,7 +42,7 @@ export default function LandingPage() {
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-0">
             <Link href="/login" className="btn btn-sm whitespace-nowrap sm:!min-h-[44px] sm:!px-4 sm:!text-sm">Sign in</Link>
-            <a href="#access" className="btn btn-primary btn-sm hidden whitespace-nowrap sm:inline-flex sm:!min-h-[44px] sm:!px-4 sm:!text-sm">Request access</a>
+            <a href="#access" className="btn btn-primary btn-sm hidden whitespace-nowrap sm:inline-flex sm:!min-h-[44px] sm:!px-4 sm:!text-sm">Create a Client Account</a>
           </div>
         </div>
       </header>
@@ -52,21 +53,21 @@ export default function LandingPage() {
           <div className="mx-auto grid max-w-[1280px] gap-8 px-4 py-12 sm:px-6 sm:py-16 lg:grid-cols-[1.1fr_0.9fr] lg:items-center">
             <div>
               <p className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-lime-soft ring-1 ring-white/15">
-                <span className="dot bg-emerald-400" /> Nationwide medical network
+                <span className="dot bg-emerald-400" /> Specialized Medical Transportation
               </p>
               <h1 className="mt-4 text-[34px] font-bold leading-[1.08] tracking-tight sm:text-[52px]">
                 Medical courier your surgical schedule can trust.
               </h1>
               <p className="mt-4 max-w-[56ch] text-[15px] leading-relaxed text-white/75 sm:text-[17px]">
-                Scheduled and STAT deliveries for clinics, labs and surgical centers —
-                with eligibility-checked assignment, live tracking and photo proof at every stop.
+                Scheduled & Time-Sensitive Deliveries for clinics, labs and surgical centers —
+                with eligibility-checked assignment, live tracking and delivery confirmation at every stop.
               </p>
               <div className="mt-6 flex flex-col gap-2 sm:flex-row">
                 <Link href="/login" className="btn btn-lg !border-transparent !bg-lime-soft !text-pine-950 hover:!bg-white">
                   Sign in to your workspace →
                 </Link>
                 <a href="#access" className="btn btn-lg !border-white/25 !bg-transparent !text-white hover:!bg-white/10">
-                  Request access
+                  Create a Client Account
                 </a>
               </div>
               <div className="mt-6">
@@ -102,9 +103,9 @@ export default function LandingPage() {
               </div>
               <dl className="mt-8 grid max-w-[520px] grid-cols-3 gap-3 text-center">
                 {[
-                  ["On-time", "7/9", "proof-reviewed"],
-                  ["STAT ready", "< 45 min", "deadline checks"],
-                  ["Coverage", "50 states", "nationwide network"],
+                  ["On-time", "7/9", "confirmation-reviewed"],
+                  ["Time-sensitive", "< 45 min", "deadline checks"],
+                  ["Coverage", "50 states", "specialized network"],
                 ].map(([l, v, h]) => (
                   <div key={l} className="rounded-2xl bg-white/[0.07] px-2 py-3 ring-1 ring-white/10">
                     <dt className="text-[11px] font-bold uppercase tracking-wider text-white/60">{l}</dt>
@@ -113,7 +114,7 @@ export default function LandingPage() {
                   </div>
                 ))}
               </dl>
-              <p className="mt-3 text-[11.5px] text-white/45">Production SLAs are contracted per client.</p>
+              <p className="mt-3 text-[11.5px] text-white/45">Production SLAs are customized per client.</p>
             </div>
             <div className="rounded-3xl bg-white p-4 text-ink shadow-pop sm:p-5">
               <div className="label">Live operations</div>
@@ -135,9 +136,9 @@ export default function LandingPage() {
 
         {/* Services */}
         <section id="services" className="mx-auto max-w-[1280px] scroll-mt-20 px-4 py-12 sm:px-6">
-          <div className="label">What we carry</div>
-          <h2 className="mt-1 text-[26px] font-bold tracking-tight sm:text-[32px]">Built for clinical freight</h2>
-          <p className="mt-1 max-w-[70ch] text-[14px] text-muted">Every leg is checked for cooler, lift, capacity, clearance and deadline before assignment.</p>
+          <div className="label">What We Transport</div>
+          <h2 className="mt-1 text-[26px] font-bold tracking-tight sm:text-[32px]">Supporting Healthcare at Every Step.</h2>
+          <p className="mt-1 max-w-[70ch] text-[14px] text-muted">Specialized courier services designed to support the movement of medical supplies, equipment, instruments and laboratory materials between healthcare facilities and their service partners.</p>
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {SERVICES.map(([icon, t, d]) => (
               <div key={t} className="card card-hover">
@@ -153,7 +154,7 @@ export default function LandingPage() {
         <section id="how" className="border-y border-ink/[0.08] bg-white">
           <div className="mx-auto max-w-[1280px] scroll-mt-20 px-4 py-12 sm:px-6">
             <div className="label">How it works</div>
-            <h2 className="mt-1 text-[26px] font-bold tracking-tight sm:text-[32px]">Request to proof in four steps</h2>
+            <h2 className="mt-1 text-[26px] font-bold tracking-tight sm:text-[32px]">Request to delivery confirmation in four steps</h2>
             <ol className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {STEPS.map(([n, t, d]) => (
                 <li key={t} className="rounded-2xl border border-ink/10 p-4 shadow-sm">
@@ -170,8 +171,13 @@ export default function LandingPage() {
         <section id="coverage" className="mx-auto grid max-w-[1280px] scroll-mt-20 gap-4 px-4 py-12 sm:px-6 lg:grid-cols-2">
           <div className="card">
             <div className="label">Coverage</div>
-            <h2 className="section-title mt-0.5 !text-[22px]">National network</h2>
-            <p className="section-sub">Main depot · North clinic · Valley hospital · Central lab — four stops on one national network.</p>
+            <h2 className="section-title mt-0.5 !text-[22px]">Regional Expertise. Interstate Capability.</h2>
+            <p className="section-sub">
+              Based in Minnesota, NB Courier supports the transportation needs of healthcare organizations across the region, with interstate transportation available through coordinated service arrangements.
+            </p>
+            <p className="mt-2 text-[13.5px] leading-relaxed text-muted">
+              Whether you require recurring transportation between facilities, an urgent pickup or a longer-distance delivery, we work with your organization to develop a service arrangement aligned with your operational requirements.
+            </p>
             <div className="mt-3"><FleetMap /></div>
           </div>
           <div id="roles" className="card scroll-mt-24 !border-pine-800/20 !bg-pine-950 !text-white">
@@ -180,9 +186,9 @@ export default function LandingPage() {
             <p className="mt-1 text-[13.5px] text-white/70">Roles are assigned by your administrator. You only ever see what your role is allowed to see.</p>
             <div className="mt-4 grid gap-2">
               {[
-                ["⬣ Operations", "Dispatchers, managers, admins — live queue, fleet, exceptions, contracts.", "/login"],
-                ["● Drivers", "Route order, ETAs, instructions, pickup and proof capture.", "/login"],
-                ["◈ Clients", "Request deliveries, track stops, review contract pricing.", "/login"],
+                ["⬣ Operations", "Dispatchers, managers, admins — live queue, fleet, exceptions, customized arrangements.", "/login"],
+                ["● Drivers", "Route order, ETAs, instructions, pickup and delivery confirmation capture.", "/login"],
+                ["◈ Clients", "Request deliveries, track stops, review customized service pricing.", "/login"],
               ].map(([t, d, href]) => (
                 <Link key={t as string} href={href as string} className="flex items-center gap-3 rounded-2xl bg-white/[0.07] p-3.5 ring-1 ring-white/10 transition hover:bg-white/[0.12]">
                   <span className="min-w-0">
@@ -197,20 +203,41 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* Approach */}
+        <section id="approach" className="border-y border-ink/[0.08] bg-white">
+          <div className="mx-auto max-w-[1280px] scroll-mt-20 px-4 py-12 sm:px-6">
+            <div className="label">Our Approach</div>
+            <h2 className="mt-1 text-[26px] font-bold tracking-tight sm:text-[32px]">More Than a Pickup and Delivery</h2>
+            <div className="mt-3 grid max-w-[80ch] gap-3 text-[14px] leading-relaxed text-muted">
+              <p>
+                We understand that medical transportation is part of a larger healthcare operation. A delayed instrument tray, misplaced specimen or missed delivery can affect schedules, resources and patient care.
+              </p>
+              <p>
+                At NB Courier, our approach is centered on understanding your transportation requirements, coordinating deliveries with your team and maintaining communication throughout the process.
+              </p>
+              <p>
+                We work with healthcare organizations to develop transportation arrangements that support their daily operations, recurring needs and time-sensitive requests.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <WhyWorkWith />
+
         {/* Access */}
         <section id="access" className="mx-auto max-w-[1280px] scroll-mt-20 px-4 pb-14 sm:px-6">
           <div className="card !p-6 sm:!p-8">
             <div className="grid gap-6 lg:grid-cols-2 lg:items-center">
               <div>
-                <div className="label">Request access</div>
-                <h2 className="mt-1 text-[24px] font-bold tracking-tight sm:text-[28px]">Need a courier account?</h2>
+                <div className="label">Create a Client Account</div>
+                <h2 className="mt-1 text-[24px] font-bold tracking-tight sm:text-[28px]">New to NB Courier?</h2>
                 <p className="mt-2 max-w-[52ch] text-[14px] leading-relaxed text-muted">
                   Accounts are provisioned by role — operations, driver or client — with
-                  driver-to-vehicle and client-to-contract mapping set by an administrator.
+                  driver-to-vehicle and client-to-arrangement mapping set by an administrator.
                   Tell us your facility and volume and we’ll set up fixed accounts for your team.
                 </p>
                 <ul className="mt-4 space-y-2 text-[13.5px]">
-                  {[["✓ Chain-of-custody proof", "Photo evidence gated to the approved stop"], ["✓ Contract pricing", "Rate cards locked at submission"], ["✓ Role-scoped access", "Financials and admin stay restricted"]].map(([t, d]) => (
+                  {[["✓ Chain-of-custody confirmation", "Photo evidence gated to the approved stop"], ["✓ Customized pricing", "Rate cards locked at submission"], ["✓ Role-scoped access", "Financials and admin stay restricted"]].map(([t, d]) => (
                     <li key={t} className="flex gap-2.5"><span className="font-bold">{t}</span><span className="text-muted">— {d}</span></li>
                   ))}
                 </ul>
@@ -247,7 +274,7 @@ export default function LandingPage() {
                       </select>
                     </label>
                   </div>
-                  <button className="btn btn-primary btn-lg" type="submit">Request access</button>
+                  <button className="btn btn-primary btn-lg" type="submit">Create a Client Account</button>
                   <p className="text-center text-[12px] text-muted">This form does not send anywhere yet. Already provisioned? <Link href="/login" className="font-bold text-pine-800 underline">Sign in</Link>.</p>
                 </form>
               )}
@@ -260,9 +287,9 @@ export default function LandingPage() {
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-3 px-4 py-5 text-[13px] text-muted sm:px-6">
           <span className="inline-flex items-center gap-2 font-bold text-ink">
             <span className="grid h-8 w-8 place-items-center rounded-xl bg-pine-950 text-sm font-black text-lime-soft">✚</span>
-            NB Med Courier
+            NB Courier
           </span>
-          <span>· Nationwide medical courier</span>
+          <span>· Specialized medical transportation</span>
           <span className="ml-auto flex gap-2">
             <Link href="/login" className="btn btn-sm">Sign in</Link>
           </span>

@@ -42,7 +42,7 @@ export function ClientPortal({ onNew }: { onNew: () => void }) {
             {c.active ? (
               <button className="btn !border-transparent !bg-lime-soft !text-pine-950 hover:!bg-white w-full sm:w-auto" onClick={onNew}>+ Create delivery request</button>
             ) : (
-              <p className="rounded-xl bg-white/10 p-3 text-sm text-white/80 ring-1 ring-white/15">Awaiting contract activation — your account manager will enable ordering.</p>
+              <p className="rounded-xl bg-white/10 p-3 text-sm text-white/80 ring-1 ring-white/15">Awaiting arrangement activation — your account manager will enable ordering.</p>
             )}
           </div>
         </div>
@@ -69,7 +69,7 @@ export function ClientPortal({ onNew }: { onNew: () => void }) {
           {orders.length === 0 && (
             <EmptyState
               title="No delivery stops yet"
-              body="Create your first request — pricing is calculated from your contract instantly."
+              body="Create your first request — pricing is calculated from your customized arrangement instantly."
               action={<button className="btn btn-primary" onClick={onNew}>Create delivery request</button>}
             />
           )}
@@ -77,22 +77,22 @@ export function ClientPortal({ onNew }: { onNew: () => void }) {
       </Card>
       <aside className="grid content-start gap-4">
         <Card>
-          <SectionHeader eyebrow="Account" title="Your contract" sub="Fixed to your sign-in — contact ops to change." />
+          <SectionHeader eyebrow="Account" title="Your customized arrangement" sub="Fixed to your sign-in — contact ops to change." />
           <div className="mt-3 rounded-xl bg-sand p-3 text-[13px]">
             <div className="truncate font-bold">{c.name}</div>
             <div className="mt-0.5 truncate text-muted">{userEmail}</div>
           </div>
           <div className="mt-2 flex items-center gap-2 rounded-xl bg-sand p-3 text-[13px]">
             <span className={`dot ${c.active ? "bg-emerald-500" : "bg-amber-500"}`} />
-            <span className="font-semibold">{c.active ? "Contract active" : "Pending activation"}</span>
+            <span className="font-semibold">{c.active ? "Arrangement active" : "Pending activation"}</span>
             <span className="ml-auto text-muted">{Object.keys(c.rates).length} services</span>
           </div>
-          <p className="mt-2 text-[12.5px] leading-snug text-muted">Contract pricing is locked at submission. Contact operations to change services or rates.</p>
+          <p className="mt-2 text-[12.5px] leading-snug text-muted">Customized pricing is locked at submission. Contact operations to change services or rates.</p>
         </Card>
         <Card>
           <SectionHeader title="How tracking works" />
           <ol className="mt-2 space-y-2 text-[13px] text-muted">
-            {[["Request received", "Contract price locked at submit"], ["Driver assigned", "Eligibility checked automatically"], ["In transit", "Live ETA + proof at handoff"], ["Delivered", "Photo evidence reviewed"]].map(([t, d], i) => (
+            {[["Request received", "Customized price locked at submit"], ["Driver assigned", "Eligibility checked automatically"], ["In transit", "Live ETA + confirmation at handoff"], ["Delivered", "Delivery confirmation reviewed"]].map(([t, d], i) => (
               <li key={t} className="flex gap-2.5">
                 <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-pine-100 text-[11px] font-bold text-pine-800 tnum">{i + 1}</span>
                 <span><b className="text-ink">{t}</b> — {d}</span>
@@ -110,7 +110,7 @@ export function Contracts({ onManage }: { onManage: (i: number) => void }) {
   return (
     <Card className="!p-0 overflow-hidden">
       <div className="p-4 sm:p-5">
-        <SectionHeader eyebrow="Revenue" title="Client contracts" sub="Negotiated terms per service — submitted orders keep quoted prices." />
+        <SectionHeader eyebrow="Revenue" title="Customized Service Arrangements" sub="Negotiated terms per service — submitted orders keep quoted prices." />
       </div>
       <div className="grid gap-2.5 p-4 pt-0 sm:p-5 sm:pt-0 sm:grid-cols-2">
         {db.clients.map((c, i) => (
@@ -126,7 +126,7 @@ export function Contracts({ onManage }: { onManage: (i: number) => void }) {
               ))}
             </div>
             <div className="mt-3 flex flex-wrap gap-2 border-t border-ink/[0.07] pt-3">
-              <button className="btn btn-sm flex-1" onClick={() => onManage(i)}>Manage contract</button>
+              <button className="btn btn-sm flex-1" onClick={() => onManage(i)}>Manage arrangement</button>
               <button
                 className="btn btn-sm"
                 onClick={() => { void setClientActive(i, !c.active); }}
@@ -187,7 +187,7 @@ export function NewRequestForm({ onDone }: { onDone: () => void }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!rows.length) {
-          setError("Choose a contracted service to price this request.");
+          setError("Choose a customized service to price this request.");
           return;
         }
         if (hasZeroLeg) {
@@ -222,7 +222,7 @@ export function NewRequestForm({ onDone }: { onDone: () => void }) {
       )}
       {role === "Client" && <b className="text-sm">Ordering as {c.name} — fixed to your account.</b>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5 text-sm font-semibold">Contract service
+        <label className="grid gap-1.5 text-sm font-semibold">Customized service
           <select className="input" value={service} onChange={(e) => setService(e.target.value)}>
             {Object.keys(c.rates).map((s) => <option key={s}>{s}</option>)}
           </select>
@@ -338,7 +338,7 @@ export function NewRequestForm({ onDone }: { onDone: () => void }) {
               </div>
             </div>
           ))}
-          {rows.length === 0 && <p className="px-4 py-3 text-sm text-muted">Select a contracted service to preview pricing.</p>}
+          {rows.length === 0 && <p className="px-4 py-3 text-sm text-muted">Select a customized service to preview pricing.</p>}
         </div>
         {hasZeroLeg && (
           <p role="alert" className="border-t border-amber-600/20 bg-amber-50 px-4 py-2 text-[12.5px] font-semibold text-amber-900">

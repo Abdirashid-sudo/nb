@@ -152,7 +152,7 @@ export function OrderDialog() {
           {isOps && o.status === "Pending review" && (
             <div className="flex flex-wrap gap-2">
               <button className="btn btn-primary flex-1" onClick={() => { void reviewProof(o.id, true); }}>✓ Approve evidence</button>
-              <button className="btn flex-1" onClick={() => { void reviewProof(o.id, false); }}>Request new proof</button>
+              <button className="btn flex-1" onClick={() => { void reviewProof(o.id, false); }}>Request new confirmation</button>
             </div>
           )}
 
@@ -186,9 +186,9 @@ export function OrderDialog() {
               )}
               {o.status === "In transit" && (
                 <div className="rounded-xl border border-ink/10 p-3.5">
-                  <h3 className="text-sm font-bold">Delivery proof</h3>
+                  <h3 className="text-sm font-bold">Delivery confirmation</h3>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <select className="input !w-auto flex-1" value={loc} onChange={(e) => setLoc(e.target.value)} aria-label="Proof location">
+                    <select className="input !w-auto flex-1" value={loc} onChange={(e) => setLoc(e.target.value)} aria-label="Confirmation location">
                       <option>At approved stop</option>
                       <option>Wrong address</option>
                       <option>Camera unavailable</option>
@@ -252,7 +252,7 @@ export function QuickOrderForm({ onDone }: { onDone: () => void }) {
         </label>
       </div>
       <label className="grid gap-1.5 text-sm font-semibold">Cargo description
-        <input className="input" required value={f.cargo} placeholder="e.g. Surgical trays" onChange={(e) => set("cargo", e.target.value)} />
+        <input className="input" required value={f.cargo} placeholder="e.g. Surgical Instruments & Trays" onChange={(e) => set("cargo", e.target.value)} />
       </label>
       <div className="grid grid-cols-2 gap-3">
         <label className="grid gap-1.5 text-sm font-semibold">Totes

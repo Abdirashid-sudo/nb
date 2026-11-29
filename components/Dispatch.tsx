@@ -123,7 +123,7 @@ export function DispatchBoard() {
 
       <aside className="grid content-start gap-4">
         <Card>
-          <SectionHeader eyebrow="Live map" title="National network" sub="Coverage" />
+          <SectionHeader eyebrow="Live map" title="Specialized network" sub="Coverage" />
           <div className="mt-3"><FleetMap /></div>
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
             {[
@@ -142,7 +142,7 @@ export function DispatchBoard() {
           <SectionHeader
             eyebrow="Exceptions"
             title="Needs attention"
-            sub="Cases & proof review"
+            sub="Cases & confirmation review"
             action={<span className="tab-count">{db.orders.filter((o) => o.issue || o.status === "Pending review").length}</span>}
           />
           <div className="mt-2"><Cases compact /></div>

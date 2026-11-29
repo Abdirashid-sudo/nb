@@ -29,7 +29,7 @@ const TAB_ICONS: Record<string, string> = {
   "Driver benefits": "★",
   Financials: "$",
   Administration: "⚙",
-  "Client contracts": "◈",
+  "Customized Service Arrangements": "◈",
   "Review checklist": "✓",
   "My route": "◎",
   Instructions: "✉",
@@ -85,7 +85,7 @@ export default function DashboardPage() {
   const subtitle =
     role === "Client" ? "Request, track and review medical deliveries"
     : isDriver ? `${db.drivers[driverIdx]?.name ?? "Driver"} · ${routeQueue.length} stops · finish ~${timeOf(630 + sum(routeQueue, (o) => o.mins))}`
-    : "Live orders, fleet and exceptions across the national network";
+    : "Live orders, fleet and exceptions across the specialized network";
 
   const showFinancials = can(role, "financials", db.financial);
   const showAdmin = can(role, "admin");
@@ -96,7 +96,7 @@ export default function DashboardPage() {
     // Server layout guarantees a profile; these guards stop forced-tab access.
     if (tab === "Financials" && !showFinancials)
       return <div className="card"><h2 className="section-title">Not authorized</h2><p className="section-sub">Order values are restricted to Admin, or Manager when enabled.</p></div>;
-    if ((tab === "Administration" || tab === "Client contracts") && !showAdmin)
+    if ((tab === "Administration" || tab === "Customized Service Arrangements") && !showAdmin)
       return <div className="card"><h2 className="section-title">Not authorized</h2><p className="section-sub">This section is restricted to Manager and Admin.</p></div>;
     // Forced/stale tabs must never fall back to an ops surface for drivers.
     if (!tabs.includes(tab)) return isDriver ? <MyRoute /> : <DispatchBoard />;
@@ -107,14 +107,14 @@ export default function DashboardPage() {
       case "Vehicle": return <FleetView driverOnly />;
       case "Exceptions":
         return (
-          <div className="card"><div className="label">Exceptions</div><h2 className="section-title mt-0.5">Service cases &amp; proof review</h2><p className="section-sub">Resolve location mismatches and approve queued evidence.</p><div className="mt-3"><Cases /></div></div>
+          <div className="card"><div className="label">Exceptions</div><h2 className="section-title mt-0.5">Service cases &amp; confirmation review</h2><p className="section-sub">Resolve location mismatches and approve queued evidence.</p><div className="mt-3"><Cases /></div></div>
         );
       case "My route": return <MyRoute />;
       case "Instructions": return <Instructions />;
       case "My ledger": return <Ledger driver />;
       case "Financials": return <Financials />;
       case "Administration": return <Administration />;
-      case "Client contracts": return <Contracts onManage={(i) => setDialog({ k: "manage", i })} />;
+      case "Customized Service Arrangements": return <Contracts onManage={(i) => setDialog({ k: "manage", i })} />;
       case "Team messages": return <TeamMessages />;
       case "Driver benefits": return <Benefits />;
       case "Review checklist": return <ReviewChecklist />;
@@ -167,7 +167,7 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 pt-5 sm:pt-7">
           <div className="min-w-0">
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
-              <span>National network</span>
+              <span>Specialized network</span>
               <span aria-hidden className="text-ink/30">/</span>
               <span className="text-ink/70">{role}</span>
               <span aria-hidden className="text-ink/30">/</span>
@@ -203,9 +203,9 @@ export default function DashboardPage() {
         >
           {role === "Client" ? (
             <>
-              <Stat label="Contract services" value={String(Object.keys(db.clients[clientIndex]?.rates || {}).length)} icon="◈" tone="blue" hint="Active rate cards" />
+              <Stat label="Customized services" value={String(Object.keys(db.clients[clientIndex]?.rates || {}).length)} icon="◈" tone="blue" hint="Active rate cards" />
               <Stat label="Delivery stops" value={String(db.orders.filter((o) => o.account === clientIndex).length)} icon="📦" hint="This review period" />
-              <Stat label="Delivered" value={String(db.orders.filter((o) => o.account === clientIndex && o.status === "Delivered").length)} icon="✓" tone="green" hint="Proof accepted" />
+              <Stat label="Delivered" value={String(db.orders.filter((o) => o.account === clientIndex && o.status === "Delivered").length)} icon="✓" tone="green" hint="Delivery confirmed" />
               <Stat label="Account" value={db.clients[clientIndex]?.active ? "Active" : "Pending"} icon="●" tone={db.clients[clientIndex]?.active ? "green" : "amber"} hint={db.clients[clientIndex]?.name ?? ""} />
             </>
           ) : isDriver ? (
@@ -219,7 +219,7 @@ export default function DashboardPage() {
             <>
               <Stat label="Active orders" value={String(open.length)} icon="📦" tone="blue" hint={`${orders.filter((o) => o.status === "Unassigned").length} unassigned`} />
               <Stat label="In transit" value={String(orders.filter((o) => o.status === "In transit").length)} icon="🚐" tone="violet" hint="Live on road" />
-              <Stat label="Delivered today" value={String(orders.length - open.length)} icon="✓" tone="green" hint="Proof accepted" />
+              <Stat label="Delivered today" value={String(orders.length - open.length)} icon="✓" tone="green" hint="Delivery confirmed" />
               <Stat label="Drivers online" value={`${db.drivers.filter((d) => d.online).length} / ${db.drivers.length}`} icon="●" hint={attention ? `${attention} need review` : "Fleet ready"} tone={attention ? "amber" : "pine"} />
             </>
           )}
@@ -301,22 +301,22 @@ export default function DashboardPage() {
       <OrderDialog />
 
       {dialog?.k === "new-request" && (
-        <Modal title="New delivery request" sub="Multi-stop pricing uses the client's contract terms." onClose={() => setDialog(null)}>
+          <Modal title="New delivery request" sub="Multi-stop pricing uses the client's customized service terms." onClose={() => setDialog(null)}>
           <NewRequestForm onDone={() => setDialog(null)} />
         </Modal>
       )}
       {dialog?.k === "quick-order" && canOrderOps && (
-        <Modal title="Quick order" sub="Single stop, no contract pricing." onClose={() => setDialog(null)}>
+          <Modal title="Quick order" sub="Single stop, no customized pricing." onClose={() => setDialog(null)}>
           <QuickOrderForm onDone={() => setDialog(null)} />
         </Modal>
       )}
       {dialog?.k === "register" && showAdmin && (
-        <Modal title="Add client" sub="Accounts start pending until a contract is activated." onClose={() => setDialog(null)}>
+          <Modal title="Add client" sub="Accounts start pending until an arrangement is activated." onClose={() => setDialog(null)}>
           <RegisterClient onDone={() => setDialog(null)} />
         </Modal>
       )}
       {dialog?.k === "manage" && showAdmin && (
-        <Modal title={db.clients[dialog.i]?.name || "Manage contract"} sub="Negotiated terms · submitted orders keep quoted prices." onClose={() => setDialog(null)}>
+          <Modal title={db.clients[dialog.i]?.name || "Manage arrangement"} sub="Negotiated terms · submitted orders keep quoted prices." onClose={() => setDialog(null)}>
           <ManageContract index={dialog.i} onTerms={(t) => setDialog({ k: "terms", i: dialog.i, t })} />
         </Modal>
       )}

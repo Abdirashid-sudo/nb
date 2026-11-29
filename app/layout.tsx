@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NB Med Courier · New Breed Medical Courier",
+  title: "NB Courier · Specialized Medical Transportation",
   description:
-    "Nationwide medical courier — dispatch desk, driver workspace, and client portal. Sign in with your provisioned account.",
+    "Specialized medical transportation — dispatch desk, driver workspace, and client portal. Sign in with your provisioned account.",
 };
 
 export const viewport: Viewport = {

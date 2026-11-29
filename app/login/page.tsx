@@ -93,7 +93,7 @@ function LoginForm() {
         <div className="mx-auto flex h-16 max-w-[1280px] items-center gap-2.5 px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-2.5">
             <span className="grid h-10 w-10 place-items-center rounded-2xl bg-pine-950 text-xl font-black text-lime-soft">✚</span>
-            <span className="text-[16px] font-bold tracking-tight">NB Med Courier</span>
+            <span className="text-[16px] font-bold tracking-tight">NB Courier</span>
           </Link>
           <Link href="/" className="btn btn-sm ml-auto">← Back to site</Link>
         </div>
@@ -146,14 +146,14 @@ function LoginForm() {
         <aside className="grid content-start gap-4">
           <div className="card !bg-pine-950 !text-white !border-pine-950">
             <h2 className="text-[16px] font-bold">No account yet?</h2>
-            <p className="mt-1 text-[13.5px] text-white/70">Accounts are provisioned by an administrator with the correct role and contract mapping.</p>
-            <Link href="/#access" className="btn mt-3 w-full !border-transparent !bg-lime-soft !text-pine-950">Request access</Link>
+            <p className="mt-1 text-[13.5px] text-white/70">Accounts are provisioned by an administrator with the correct role and customized service mapping.</p>
+            <Link href="/#access" className="btn mt-3 w-full !border-transparent !bg-lime-soft !text-pine-950">Create a Client Account</Link>
           </div>
           <div className="card">
             <h2 className="text-[15px] font-bold">One account, one workspace</h2>
             <ul className="mt-2 space-y-1.5 text-[13px] text-muted">
               <li>✓ Drivers see their routes, instructions, and earnings — nothing beyond their run</li>
-              <li>✓ Clients see only their own orders, tracking, and contract pricing</li>
+              <li>✓ Clients see only their own orders, tracking, and customized service pricing</li>
               <li>✓ Dispatch oversight and financial controls stay limited to authorized operations roles</li>
             </ul>
           </div>

@@ -24,7 +24,7 @@ export function allowedTabs(role: Role, financial: boolean): string[] {
   if (role === "Client") return [];
   const tabs = ["Dispatch board", "Fleet", "Exceptions", "Team messages", "Driver benefits"];
   if (role === "Admin" || (role === "Manager" && financial)) tabs.push("Financials");
-  if (role === "Admin" || role === "Manager") tabs.push("Administration", "Client contracts");
+  if (role === "Admin" || role === "Manager") tabs.push("Administration", "Customized Service Arrangements");
   tabs.push("Review checklist");
   return tabs;
 }

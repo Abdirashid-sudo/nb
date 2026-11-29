@@ -93,7 +93,7 @@ export function seedDb(): DbShape {
         name: "North Valley Health",
         active: true,
         // Rates match the seeded lane cargoes so client history and new
-        // requests use the same contracted services.
+        // requests use the same customized services.
         rates: ["Surgical trays", "Specimen tubes", "Test kits", "Medical equipment", "Sealed results"].reduce(
           (acc, service) => ({ ...acc, [service]: { ...STANDARD_RATE } }),
           {} as Record<string, RateTerms>
@@ -122,16 +122,16 @@ export const TESTS: [string, string][] = [
   ["A dispatcher and manager open the same group dashboard.", "Both see operational counts. Only the authorized manager obtains financial values, including via API or export. Other groups remain outside scope."],
   ["Driver reports flat tire carrying three totes.", "Driver becomes unavailable. Dispatch sees physical custody and confirms a documented transfer before a replacement resumes the route."],
   ["Ten deliveries closed today: seven on time, two late and one untimed.", "Dashboard shows 10 completed, 7 on time, 2 late, 1 untimed and 7/9 (77.8%) on-time performance."],
-  ["Pickup location cannot be verified; recipient later requests a different room.", "Ordinary photo proof is gated. Dispatch documents exception, new instructions, required signature and final evidence."],
+  ["Pickup location cannot be verified; recipient later requests a different room.", "Ordinary photo confirmation is gated. Dispatch documents exception, new instructions, required signature and final evidence."],
   ["A 30-mile segment serves five orders; driver later returns 20 miles empty.", "Driver ledger shows 50 miles. Five order references do not multiply the 30-mile leg."],
   ["Loan has $12 left and usual authorized deduction is $20.", "Final deduction is capped at $12; balance becomes zero, and the next period has no deduction."],
 ];
 
-export const SPEC_MD = `# New Breed Medical Courier — Technical requirements (summary)
+export const SPEC_MD = `# NB Courier — Technical requirements (summary)
 Engineering review draft 1.0 · November 15, 2026
 
 This Next.js reconstruction preserves the review demo's business rules:
-role-scoped views, assignment eligibility checks, multi-stop contract pricing,
+role-scoped views, assignment eligibility checks, multi-stop customized pricing,
 instruction acknowledgement with reminders, team messaging, benefits, and the
 acceptance-test checklist. See the original Technical-requirements.md in the
 legacy folder for the full specification.

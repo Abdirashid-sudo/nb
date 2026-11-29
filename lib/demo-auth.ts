@@ -34,7 +34,7 @@ export const DEMO_ACCOUNTS: DemoAccount[] = [
     displayName: "Morgan · Manager",
     driverIdx: null,
     clientIdx: null,
-    blurb: "Dispatch, contracts, financials",
+    blurb: "Dispatch, customized arrangements, financials",
   },
   {
     id: "admin",

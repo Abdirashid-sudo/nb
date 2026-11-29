@@ -33,7 +33,7 @@ export function Financials() {
       </div>
       <Card className="!p-0 overflow-hidden">
         <div className="p-4 sm:p-5">
-          <SectionHeader eyebrow="Ledger" title={isDriver ? "Driver earnings & mileage" : "Order values"} sub="Contract prices locked at submission" />
+          <SectionHeader eyebrow="Ledger" title={isDriver ? "Driver earnings & mileage" : "Order values"} sub="Customized prices locked at submission" />
         </div>
         <div className="divide-y divide-ink/[0.07]">
           {orders.map((o) => (
