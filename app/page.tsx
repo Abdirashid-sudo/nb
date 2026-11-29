@@ -23,6 +23,7 @@ const STEPS = [
 
 export default function LandingPage() {
   const [requested, setRequested] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [form, setForm] = useState({ email: "", name: "", contact: "", note: "Account Manager" });
@@ -71,8 +72,33 @@ export default function LandingPage() {
           <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-0">
             <Link href="/login" className="btn btn-sm whitespace-nowrap sm:!min-h-[44px] sm:!px-4 sm:!text-sm">Sign in</Link>
             <a href="#access" className="btn btn-primary btn-sm hidden whitespace-nowrap sm:inline-flex sm:!min-h-[44px] sm:!px-4 sm:!text-sm">Create a Client Account</a>
+            <button
+              type="button"
+              className="btn btn-sm !px-3 md:hidden"
+              onClick={() => setMenuOpen((open) => !open)}
+              aria-label="Toggle navigation menu"
+              aria-expanded={menuOpen}
+              aria-controls="site-menu"
+            >
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
+                {menuOpen ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+              </svg>
+            </button>
           </div>
         </div>
+        {menuOpen && (
+          <div id="site-menu" className="border-t border-ink/10 bg-white px-4 pb-4 pt-2 md:hidden">
+            <nav aria-label="Mobile site navigation" className="grid gap-1 text-sm font-medium text-ink/80">
+              <a href="#services" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Services</a>
+              <a href="#how" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">How it works</a>
+              <a href="#coverage" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Coverage</a>
+              <a href="#access" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Create a Client Account</a>
+            </nav>
+            <div className="mt-2">
+              <Link href="/login" className="btn btn-primary w-full">Sign in</Link>
+            </div>
+          </div>
+        )}
       </header>
 
       <main>
