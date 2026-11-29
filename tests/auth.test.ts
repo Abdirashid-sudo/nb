@@ -111,6 +111,15 @@ describe("permission checks", () => {
     expect(can("Admin", "Financials".toLowerCase())).toBe(true);
   });
 
+  it("lets only Admin edit or delete orders", () => {
+    expect(can("Admin", "edit-order")).toBe(true);
+    expect(can("Admin", "delete-order")).toBe(true);
+    for (const role of ["Manager", "Dispatcher", "Driver", ...CLIENT_ROLES, LEGACY_CLIENT] as Role[]) {
+      expect(can(role, "edit-order")).toBe(false);
+      expect(can(role, "delete-order")).toBe(false);
+    }
+  });
+
   it("keeps Manager out of staff administration", () => {
     expect(can("Manager", "admin")).toBe(true);
     expect(can("Manager", "contracts")).toBe(true);

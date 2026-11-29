@@ -39,6 +39,8 @@ describe("account architecture in the database schema", () => {
     expect(has("'manage-staff'")).toBe(true);
     expect(has("'approve-organizations'")).toBe(true);
     expect(has("'manage-org-users'")).toBe(true);
+    expect(has("'edit-order'")).toBe(true);
+    expect(has("'delete-order'")).toBe(true);
   });
 
   it("enforces status and organization gating in caller helpers", () => {
@@ -65,6 +67,14 @@ describe("account architecture in the database schema", () => {
     expect(has("create or replace function public.list_profiles")).toBe(true);
     expect(has("create or replace function public.list_organization_users")).toBe(true);
     expect(has("'pending'")).toBe(true);
+  });
+
+  it("implements administrator-only order editing and deletion", () => {
+    expect(has("create or replace function public.update_order")).toBe(true);
+    expect(has("create or replace function public.delete_order")).toBe(true);
+    expect(has("if not public.has_permission('edit-order')")).toBe(true);
+    expect(has("if not public.has_permission('delete-order')")).toBe(true);
+    expect(has("where permission in ('edit-order', 'delete-order') and role <> 'Admin'")).toBe(true);
   });
 
   it("supports driver-slot assignment during staff provisioning", () => {

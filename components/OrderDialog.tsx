@@ -1,22 +1,23 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
-import { isClientRole } from "@/lib/types";
+import { isClientRole, type Order } from "@/lib/types";
 import { can } from "@/lib/auth";
 import { reason } from "@/lib/dispatch";
-import { money, timeOf } from "@/lib/seed";
+import { SITES, money, timeOf } from "@/lib/seed";
 import { StatusBadge, useDialogBehavior } from "./ui";
 
 export function OrderDialog() {
   const {
     db, role, activeOrder, setActiveOrder, driverIdx, clientIndex, serverMode,
     assignDriver, sendInstruction, resolveCase, reviewProof,
-    confirmPickup, captureProof, requestAssistance,
+    confirmPickup, captureProof, requestAssistance, deleteOrder,
   } = useStore();
   const [note, setNote] = useState("");
   const [loc, setLoc] = useState("At approved stop");
   const [pickupOpen, setPickupOpen] = useState(false);
   const [pickupNote, setPickupNote] = useState("");
+  const [editing, setEditing] = useState(false);
 
   const close = () => {
     setActiveOrder(null);
@@ -31,6 +32,7 @@ export function OrderDialog() {
     setLoc("At approved stop");
     setPickupOpen(false);
     setPickupNote("");
+    setEditing(false);
   }, [activeOrder]);
 
   if (activeOrder === null) return null;
@@ -64,7 +66,14 @@ export function OrderDialog() {
             <h2 className="mt-0.5 text-balance text-[19px] font-bold leading-snug tracking-tight">{o.from} → {o.to}</h2>
             <p className="mt-0.5 text-[13px] text-muted">{o.cargo} · {o.qty} totes · {o.weight} lb/unit</p>
             </div>
-            <button className="btn btn-sm !h-11 !w-11 !rounded-full !p-0 shrink-0" aria-label="Close" onClick={close}>✕</button>
+            <div className="flex shrink-0 items-center gap-2">
+              {can(role, "edit-order") && (
+                <button className="btn btn-sm" onClick={() => setEditing((value) => !value)} aria-expanded={editing}>
+                  {editing ? "Cancel" : "Edit"}
+                </button>
+              )}
+              <button className="btn btn-sm !h-11 !w-11 !rounded-full !p-0" aria-label="Close" onClick={close}>✕</button>
+            </div>
           </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             <StatusBadge status={o.status} />
@@ -79,6 +88,8 @@ export function OrderDialog() {
         </div>
 
         <div className="grid gap-4 p-5">
+          {editing && <OrderEditForm order={o} onDone={() => setEditing(false)} />}
+
           {/* Facts */}
           <dl className="grid gap-2 rounded-xl bg-sand p-3.5 text-[13.5px]">
             <div className="flex gap-2"><dt className="w-24 shrink-0 font-semibold text-muted">Driver</dt><dd className="font-medium">{o.driver !== null && db.drivers[o.driver] ? db.drivers[o.driver].name : "Awaiting assignment"}</dd></div>
@@ -219,9 +230,136 @@ export function OrderDialog() {
               ))}
             </ol>
           </section>
+
+          {can(role, "delete-order") && (
+            <section className="rounded-xl border border-red-200 bg-red-50/60 p-3.5">
+              <h3 className="text-sm font-bold text-red-800">Delete order</h3>
+              <p className="mt-1 text-[12.5px] leading-snug text-red-700/80">
+                Permanently removes this order, its history and instructions. This cannot be undone.
+              </p>
+              <button
+                className="btn btn-danger mt-2 w-full"
+                onClick={() => {
+                  if (confirm(`Delete order NB-${o.id}? This cannot be undone.`)) {
+                    void deleteOrder(o.id).then((ok) => {
+                      if (ok) setActiveOrder(null);
+                    });
+                  }
+                }}
+              >
+                Delete order NB-{o.id}
+              </button>
+            </section>
+          )}
         </div>
       </div>
     </div>
+  );
+}
+
+function OrderEditForm({ order, onDone }: { order: Order; onDone: () => void }) {
+  const { updateOrder } = useStore();
+  const [form, setForm] = useState({
+    from: order.from,
+    to: order.to,
+    cargo: order.cargo,
+    description: order.description ?? "",
+    contact: order.contact ?? "",
+    phone: order.phone ?? "",
+    instructions: order.instructions ?? "",
+    qty: order.qty,
+    weight: order.weight,
+    cool: order.cool,
+    due: timeOf(order.due),
+    urgent: order.urgent,
+  });
+  const [busy, setBusy] = useState(false);
+  const set = (key: keyof typeof form, value: string | number | boolean) =>
+    setForm((prev) => ({ ...prev, [key]: value } as typeof form));
+
+  return (
+    <form
+      className="rounded-xl border border-pine-800/20 bg-pine-50/60 p-3.5"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const [hours, minutes] = form.due.split(":").map(Number);
+        const due = (hours || 0) * 60 + (minutes || 0);
+        setBusy(true);
+        const ok = await updateOrder({
+          id: order.id,
+          from: form.from.trim(),
+          to: form.to.trim(),
+          cargo: form.cargo.trim(),
+          description: form.description.trim(),
+          contact: form.contact.trim(),
+          phone: form.phone.trim(),
+          instructions: form.instructions.trim(),
+          qty: Math.max(1, Math.trunc(Number(form.qty) || 1)),
+          weight: Math.max(0, Number(form.weight) || 0),
+          cool: form.cool,
+          due,
+          urgent: form.urgent,
+        });
+        setBusy(false);
+        if (ok) onDone();
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-bold">Edit order details</h3>
+        <span className="text-[11.5px] text-muted">Pricing and assignment are unchanged</span>
+      </div>
+      <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+        <label className="grid gap-1.5 text-sm font-semibold">Origin
+          <input className="input" list="edit-sites" required value={form.from} onChange={(e) => set("from", e.target.value)} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Destination
+          <input className="input" list="edit-sites" required value={form.to} onChange={(e) => set("to", e.target.value)} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">Cargo
+          <input className="input" required value={form.cargo} onChange={(e) => set("cargo", e.target.value)} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Quantity
+          <input className="input tnum" type="number" min={1} step={1} required value={form.qty} onChange={(e) => set("qty", Number(e.target.value))} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Weight per unit (lb)
+          <input className="input tnum" type="number" min={0} step={0.1} required value={form.weight} onChange={(e) => set("weight", Number(e.target.value))} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Due time
+          <input className="input tnum" type="time" required value={form.due} onChange={(e) => set("due", e.target.value)} />
+        </label>
+        <div className="flex items-end gap-4 pb-1">
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input className="h-5 w-5 accent-pine-800" type="checkbox" checked={form.cool} onChange={(e) => set("cool", e.target.checked)} />
+            Coolant
+          </label>
+          <label className="flex items-center gap-2 text-sm font-semibold">
+            <input className="h-5 w-5 accent-pine-800" type="checkbox" checked={form.urgent} onChange={(e) => set("urgent", e.target.checked)} />
+            Urgent
+          </label>
+        </div>
+        <label className="grid gap-1.5 text-sm font-semibold">Contact
+          <input className="input" value={form.contact} onChange={(e) => set("contact", e.target.value)} placeholder="Receiving contact" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Phone
+          <input className="input" type="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} placeholder="Contact phone" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">Contents
+          <textarea className="input min-h-[64px]" rows={2} value={form.description} onChange={(e) => set("description", e.target.value)} />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">Instructions
+          <textarea className="input min-h-[64px]" rows={2} value={form.instructions} onChange={(e) => set("instructions", e.target.value)} />
+        </label>
+      </div>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+        <button className="btn btn-primary flex-1" type="submit" disabled={busy} aria-busy={busy}>
+          {busy ? "Saving…" : "Save changes"}
+        </button>
+        <button className="btn" type="button" onClick={onDone} disabled={busy}>Cancel</button>
+      </div>
+      <datalist id="edit-sites">
+        {SITES.map((site) => <option key={site} value={site} />)}
+      </datalist>
+    </form>
   );
 }
 
