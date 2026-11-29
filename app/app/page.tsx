@@ -264,8 +264,8 @@ export default function DashboardPage() {
         )}
 
         <footer className="mt-8 flex flex-wrap items-center gap-2 border-t border-ink/10 pt-4 text-[12.5px] text-muted">
-          {(!serverMode || can(role, "admin")) && (
-            <button className="btn btn-sm ml-auto" onClick={() => { if (confirm(serverMode ? "Reset workspace data? This reloads the canonical dataset." : "Reset demo data?")) { void s.resetDemo(); } }}>{serverMode ? "Reset workspace" : "Reset demo"}</button>
+          {!serverMode && (
+            <button className="btn btn-sm ml-auto" onClick={() => { if (confirm("Reset demo data?")) { void s.resetDemo(); } }}>Reset demo</button>
           )}
         </footer>
       </main>

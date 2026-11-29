@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     const admin = supabaseAdmin();
     if (!admin || !isAdminConfigured()) {
       return NextResponse.json(
-        { error: "Organization invitations require SUPABASE_SERVICE_ROLE_KEY to be configured." },
+        { error: "Organization invitations aren't available right now. Contact your system administrator." },
         { status: 503 }
       );
     }
@@ -53,7 +53,7 @@ export async function POST(req: Request) {
       .eq("email", email)
       .maybeSingle();
     if (lookupError) {
-      return NextResponse.json({ error: lookupError.message }, { status: 500 });
+      return NextResponse.json({ error: "Could not check the existing account. Try again." }, { status: 500 });
     }
     if (existing?.account_type === "staff") {
       return NextResponse.json(
@@ -70,7 +70,7 @@ export async function POST(req: Request) {
 
     const link = await generateAccountLink(email, displayName);
     if (!link.userId) {
-      return NextResponse.json({ error: link.error }, { status: 400 });
+      return NextResponse.json({ error: "Could not send the invitation. Check the email address and try again." }, { status: 400 });
     }
 
     const { error } = await sb.rpc("assign_organization_user", {

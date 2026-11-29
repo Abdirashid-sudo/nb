@@ -8,7 +8,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Only an Administrator can send test email." }, { status: 403 });
     }
     if (!emailConfigured()) {
-      return NextResponse.json({ error: "RESEND_API_KEY is not configured." }, { status: 503 });
+      return NextResponse.json({ error: "Email sending isn't configured yet." }, { status: 503 });
     }
     const to = String(body.to ?? ctx.email ?? "").trim();
     if (!to) {
@@ -17,11 +17,11 @@ export async function POST(req: Request) {
     const result = await sendEmail({
       to,
       subject: "NB Courier email test",
-      text: "Resend is configured correctly. This is a test message from NB Courier.",
-      html: '<p style="font-family:Inter,Arial,sans-serif;font-size:14px;">Resend is configured correctly. This is a test message from <strong>NB Courier</strong>.</p>',
+      text: "Email delivery is configured correctly. This is a test message from NB Courier.",
+      html: '<p style="font-family:Inter,Arial,sans-serif;font-size:14px;">Email delivery is configured correctly. This is a test message from <strong>NB Courier</strong>.</p>',
     });
     if (!result.ok) {
-      return NextResponse.json({ error: result.error ?? "Email failed." }, { status: 502 });
+      return NextResponse.json({ error: "Test email could not be sent. Check your email configuration." }, { status: 502 });
     }
     return NextResponse.json({ ok: true });
   });

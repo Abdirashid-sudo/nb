@@ -33,7 +33,7 @@ export async function generateAccountLink(
   displayName?: string
 ): Promise<AccountLink> {
   const admin = supabaseAdmin();
-  if (!admin) return { error: "SUPABASE_SERVICE_ROLE_KEY is not configured." };
+  if (!admin) return { error: "Invitation service is not available right now." };
 
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
   const redirectTo = `${appUrl}/set-password`;

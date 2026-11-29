@@ -731,7 +731,7 @@ export function StoreProvider({
   const addStaffMember = useCallback(
     async (input: { email: string; role: Role; displayName?: string; driverIdx?: number | null }): Promise<boolean> => {
       if (!SERVER_MODE) {
-        setNotice("Staff invitations require Supabase and SUPABASE_SERVICE_ROLE_KEY.");
+        setNotice("Staff invitations aren't available yet. Ask your administrator to finish workspace setup.");
         return false;
       }
       try {
@@ -761,7 +761,7 @@ export function StoreProvider({
   const inviteClientUser = useCallback(
     async (input: { email: string; organizationId: string; role: Role; displayName?: string }): Promise<boolean> => {
       if (!SERVER_MODE) {
-        setNotice("Organization invitations require Supabase and SUPABASE_SERVICE_ROLE_KEY.");
+        setNotice("Organization invitations aren't available yet. Ask your administrator to finish workspace setup.");
         return false;
       }
       try {

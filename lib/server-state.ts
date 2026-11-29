@@ -21,7 +21,7 @@ export async function callerContext(): Promise<
 > {
   const sb = supabaseServer();
   if (!sb) {
-    return { error: NextResponse.json({ error: "Supabase is not configured." }, { status: 503 }) };
+    return { error: NextResponse.json({ error: "Workspace isn't connected yet." }, { status: 503 }) };
   }
   const {
     data: { user },
@@ -119,7 +119,7 @@ export function rpcErrorResponse(error: { message: string }): NextResponse {
   const m = error?.message || "";
   if (isSetupError(m)) {
     return NextResponse.json(
-      { error: "Workspace data isn't set up yet. Run the schema, then ask an admin to seed demo data." },
+      { error: "Workspace data isn't ready yet. Ask an administrator to finish setup." },
       { status: 503 }
     );
   }
@@ -163,7 +163,7 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
   for (const r of [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes]) {
     if (r.error) {
       if (isSetupError(r.error.message)) {
-        throw new Error("setup:Workspace data isn't set up yet. Run the schema, then ask an admin to seed demo data.");
+        throw new Error("setup:Workspace data isn't ready yet. Ask an administrator to finish setup.");
       }
       throw new Error(r.error.message);
     }

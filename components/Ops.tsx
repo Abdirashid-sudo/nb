@@ -360,8 +360,7 @@ function StaffInviteForm() {
           {busy ? "Sending invitation…" : "Create staff account"}
         </button>
         <p className="text-[12px] text-muted sm:col-span-2">
-          Requires Supabase Auth plus a server-only <code>SUPABASE_SERVICE_ROLE_KEY</code>.
-          The invitation link is emailed through Resend.
+          Invitations are emailed once your workspace email is configured.
         </p>
       </form>
     </Card>
@@ -448,8 +447,7 @@ function ClientUserInviteForm({ organizations }: { organizations: { id?: string;
           {busy ? "Sending invitation…" : "Create organization user"}
         </button>
         <p className="text-[12px] text-muted sm:col-span-2">
-          Requires Supabase Auth plus a server-only <code>SUPABASE_SERVICE_ROLE_KEY</code>.
-          The invitation link is emailed through Resend.
+          Invitations are emailed once your workspace email is configured.
         </p>
       </form>
     </Card>

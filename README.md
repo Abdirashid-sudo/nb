@@ -87,9 +87,11 @@ httpOnly cookie and local state only — they never create a Supabase session.
    - `admin@nbmed.test` — Admin
    - `jordan@nbmed.test` — Driver, `driver_idx 0`
    - `client@nbmed.test` — Client, `client_idx 0`
-5. Sign in as Manager or Admin and click **Reset demo** (footer) once — this seeds the server-side
-   drivers, clients, contracts, orders and settings. `npm run dev` → `/` landing, `/login` sign-in,
-   `/app` workspace. With neither option configured, `/login` and `/app` render setup notices.
+5. Seed the workspace once by calling `POST /api/admin/reset` with an Administrator
+   session — this loads the server-side drivers, clients, contracts, orders and
+   settings. (The reset control is only shown in local demo mode.) `npm run dev` →
+   `/` landing, `/login` sign-in, `/app` workspace. With neither option configured,
+   `/login` and `/app` render setup notices.
 
 ### Administration dashboard
 
