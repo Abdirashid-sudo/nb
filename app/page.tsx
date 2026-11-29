@@ -24,7 +24,7 @@ export default function LandingPage() {
   const [requested, setRequested] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ email: "", name: "", contact: "", note: "Client — request deliveries" });
+  const [form, setForm] = useState({ email: "", name: "", contact: "", note: "Account Manager" });
 
   const registerOrganization = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -38,7 +38,7 @@ export default function LandingPage() {
           name: form.name,
           email: form.email,
           contact: form.contact,
-          note: form.note,
+          note: `Primary role: ${form.note}`,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -263,9 +263,9 @@ export default function LandingPage() {
                 <div className="label">Create a Client Account</div>
                 <h2 className="mt-1 text-[24px] font-bold tracking-tight sm:text-[28px]">New to NB Courier?</h2>
                 <p className="mt-2 max-w-[52ch] text-[14px] leading-relaxed text-muted">
-                  Accounts are provisioned by role — operations, driver or client — with
-                  driver-to-vehicle and client-to-arrangement mapping set by an administrator.
-                  Tell us your facility and volume and we’ll set up fixed accounts for your team.
+                  Client organizations register here for review by an NB Courier administrator.
+                  Once approved, your Account Manager can sign in and manage your team.
+                  NB Courier staff accounts are provisioned internally and are not requested here.
                 </p>
                 <ul className="mt-4 space-y-2 text-[13.5px]">
                   {[["✓ Chain-of-custody confirmation", "Photo evidence gated to the approved stop"], ["✓ Customized pricing", "Rate cards locked at submission"], ["✓ Role-scoped access", "Financials and admin stay restricted"]].map(([t, d]) => (
@@ -302,11 +302,11 @@ export default function LandingPage() {
                       <input className="input" placeholder="Account manager name" value={form.contact} onChange={(e) => setForm((f) => ({ ...f, contact: e.target.value }))} />
                     </label>
                   </div>
-                  <label className="grid gap-1.5 text-sm font-semibold">Role needed
+                  <label className="grid gap-1.5 text-sm font-semibold">Primary role
                     <select className="input" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}>
-                      <option>Client — request deliveries</option>
-                      <option>Operations — dispatch & manage</option>
-                      <option>Driver — run routes</option>
+                      <option>Account Manager</option>
+                      <option>Account Supervisor</option>
+                      <option>Operational User</option>
                     </select>
                   </label>
                   {error && <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-3 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{error}</p>}

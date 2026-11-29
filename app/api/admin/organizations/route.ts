@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { sendOrganizationApproved } from "@/lib/email";
 
 export async function POST(req: Request) {
   return withCaller(req, async (sb, _ctx, body) => {
@@ -10,7 +11,7 @@ export async function POST(req: Request) {
     }
     const { data: org, error: findError } = await sb
       .from("clients")
-      .select("id")
+      .select("id,name,registration_email")
       .eq("slot", slot)
       .maybeSingle();
     if (findError) return rpcErrorResponse(findError);
@@ -22,6 +23,14 @@ export async function POST(req: Request) {
       p_approve: approve,
     });
     if (error) return rpcErrorResponse(error);
+
+    if (approve && org.registration_email) {
+      await sendOrganizationApproved({
+        to: org.registration_email,
+        organizationName: org.name,
+      });
+    }
+
     return NextResponse.json({ ok: true });
   });
 }

@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { can } from "@/lib/auth";
+import type { Role } from "@/lib/types";
 import { DEALS, STAFF, TESTS, WINTER_EXAMPLE, money, sum } from "@/lib/seed";
 import { Avatar, Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
 import { ReadinessEditor } from "./Driver";
@@ -113,6 +114,7 @@ export function Administration() {
       )}
       {role === "Admin" && (
         <>
+          <StaffInviteForm />
           <Card>
             <SectionHeader
               eyebrow="Client organizations"
@@ -130,6 +132,9 @@ export function Administration() {
                       <div className="truncate text-[12.5px] text-muted">
                         {c.contact || c.registrationEmail || "No contact on file"}
                       </div>
+                      {c.registrationNote && (
+                        <div className="truncate text-[12px] text-muted">{c.registrationNote}</div>
+                      )}
                     </div>
                     <button className="btn btn-sm btn-primary" onClick={() => { void reviewOrganization(i, true); }}>Approve</button>
                     <button className="btn btn-sm" onClick={() => { void reviewOrganization(i, false); }}>Reject</button>
@@ -169,6 +174,78 @@ export function Administration() {
         </>
       )}
     </div>
+  );
+}
+
+const STAFF_ROLE_OPTIONS: Role[] = ["Admin", "Manager", "Dispatcher", "Driver"];
+
+function StaffInviteForm() {
+  const { addStaffMember } = useStore();
+  const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [role, setRole] = useState<Role>("Dispatcher");
+  const [driverIdx, setDriverIdx] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState("");
+
+  return (
+    <Card>
+      <SectionHeader
+        eyebrow="Workforce"
+        title="Invite staff member"
+        sub="Creates an internal account and emails a sign-in invitation."
+      />
+      <form
+        className="mt-3 grid gap-3 sm:grid-cols-2"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setSent("");
+          setBusy(true);
+          const ok = await addStaffMember({
+            email: email.trim(),
+            role,
+            displayName: displayName.trim(),
+            driverIdx: role === "Driver" && driverIdx.trim() !== "" ? Number(driverIdx) : null,
+          });
+          setBusy(false);
+          if (ok) {
+            setSent(`Invitation sent to ${email.trim()}.`);
+            setEmail("");
+            setDisplayName("");
+            setDriverIdx("");
+          }
+        }}
+      >
+        <label className="grid gap-1.5 text-sm font-semibold">Work email
+          <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@nbcourier.com" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Display name
+          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="e.g. Taylor Reed" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Role
+          <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            {STAFF_ROLE_OPTIONS.map((option) => <option key={option}>{option}</option>)}
+          </select>
+        </label>
+        {role === "Driver" && (
+          <label className="grid gap-1.5 text-sm font-semibold">Driver slot (optional)
+            <input className="input tnum" type="number" min={0} value={driverIdx} onChange={(e) => setDriverIdx(e.target.value)} placeholder="e.g. 3" />
+          </label>
+        )}
+        {sent && (
+          <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-600/20 sm:col-span-2">
+            {sent}
+          </p>
+        )}
+        <button className="btn btn-primary sm:col-span-2" type="submit" disabled={busy} aria-busy={busy}>
+          {busy ? "Sending invitation…" : "Create staff account"}
+        </button>
+        <p className="text-[12px] text-muted sm:col-span-2">
+          Requires Supabase Auth plus a server-only <code>SUPABASE_SERVICE_ROLE_KEY</code>.
+          The invitation link is emailed through Resend.
+        </p>
+      </form>
+    </Card>
   );
 }
 

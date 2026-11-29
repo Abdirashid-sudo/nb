@@ -1266,8 +1266,9 @@ $$;
 
 -- 5g) Staff account lifecycle. Auth users are created in Supabase Auth; an
 -- administrator then provisions the profile and its staff role here.
+drop function if exists public.upsert_staff_profile(uuid, text, text);
 create or replace function public.upsert_staff_profile(
-  p_user_id uuid, p_role text, p_display_name text default ''
+  p_user_id uuid, p_role text, p_display_name text default '', p_driver_idx integer default null
 )
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare v_email text;
@@ -1276,18 +1277,24 @@ begin
   if p_role not in ('Admin', 'Manager', 'Dispatcher', 'Driver') then
     raise exception 'bad_request:Invalid staff role';
   end if;
+  if p_role = 'Driver' and p_driver_idx is not null
+     and not exists (select 1 from public.drivers where slot = p_driver_idx) then
+    raise exception 'bad_request:Unknown driver slot';
+  end if;
   select email into v_email from auth.users where id = p_user_id;
   if v_email is null then raise exception 'not_found:Auth user not found'; end if;
   insert into public.profiles
     (id, email, role, account_type, status, display_name, driver_idx, client_idx, organization_id)
     values (p_user_id, v_email, p_role::user_role, 'staff', 'active',
-      nullif(btrim(coalesce(p_display_name, '')), ''), null, null, null)
+      nullif(btrim(coalesce(p_display_name, '')), ''),
+      case when p_role = 'Driver' then p_driver_idx else null end, null, null)
     on conflict (id) do update set
       role = excluded.role,
       account_type = 'staff',
       status = 'active',
       display_name = coalesce(excluded.display_name, profiles.display_name),
-      driver_idx = case when excluded.role = 'Driver' then profiles.driver_idx else null end,
+      driver_idx = case when excluded.role = 'Driver'
+        then coalesce(p_driver_idx, profiles.driver_idx) else null end,
       client_idx = null,
       organization_id = null;
   return jsonb_build_object('ok', true);

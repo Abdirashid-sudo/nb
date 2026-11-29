@@ -91,6 +91,42 @@ httpOnly cookie and local state only — they never create a Supabase session.
    drivers, clients, contracts, orders and settings. `npm run dev` → `/` landing, `/login` sign-in,
    `/app` workspace. With neither option configured, `/login` and `/app` render setup notices.
 
+### Adding staff from the app
+
+Administrators can use **Administration → Invite staff member** (`POST /api/admin/staff`).
+The route uses the server-only `SUPABASE_SERVICE_ROLE_KEY` to create the Supabase
+Auth user (or generate a recovery link for an existing one), provisions the
+profile/role via `upsert_staff_profile`, and emails the invitation link through
+Resend. Add `SUPABASE_SERVICE_ROLE_KEY` to `.env.local`, and add
+`NEXT_PUBLIC_APP_URL/set-password` to Supabase’s allowed redirect URLs. The
+invite/recovery link lands on `/set-password`, where the person chooses a
+password before entering `/app`. Without the service-role key the form returns a
+clear configuration error.
+
+## Email (Resend)
+
+Transactional email uses [Resend](https://resend.com).
+
+1. Create an API key and verify your sending domain.
+2. Add to `.env.local`:
+   ```bash
+   RESEND_API_KEY=re_...
+   RESEND_FROM_EMAIL=NB Courier <notifications@your-domain.com>
+   ADMIN_NOTIFICATION_EMAIL=ops@your-domain.com,admin@your-domain.com
+   NEXT_PUBLIC_APP_URL=https://your-domain.com
+   ```
+3. Verify while signed in as an Administrator by POSTing to
+   `/api/admin/email/test` with your session cookie (`{}` sends to your own
+   account email, or pass `{"to":"you@example.com"}`).
+
+Sent automatically:
+- **Registration received** → the organization's work email.
+- **New registration pending review** → `ADMIN_NOTIFICATION_EMAIL`.
+- **Organization approved** → the organization's registration email.
+
+Email is best-effort: registration and approval still succeed if Resend is
+unconfigured or a send fails. Without `RESEND_API_KEY`, sends are logged and skipped.
+
 ## Run
 
 ```bash
