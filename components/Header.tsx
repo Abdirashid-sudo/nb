@@ -16,6 +16,8 @@ export function Header() {
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const tabs = allowedTabs(role, db.financial);
+  const adminTabs = tabs.filter((t) => ["Administration", "Customized Service Arrangements", "Financials"].includes(t));
+  const mainTabs = tabs.filter((t) => !adminTabs.includes(t));
   const workspace = isClientRole(role) ? "Clients" : role === "Driver" ? "Drivers" : "Operations";
 
   useDialogBehavior(() => setMenuOpen(false), menuOpen);
@@ -118,21 +120,42 @@ export function Header() {
               <p className="text-[12.5px] text-muted">{role}</p>
             </div>
             {tabs.length > 0 ? (
-              <nav aria-label="Workspace sections" className="min-h-0 flex-1 overflow-y-auto p-2">
-                {tabs.map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => { setTab(t); closeMenu(); }}
-                    aria-current={tab === t ? "page" : undefined}
-                    className={`flex min-h-[48px] w-full items-center rounded-xl px-3 text-left text-sm font-medium transition ${
-                      tab === t ? "bg-pine-800 text-white" : "text-ink/75 hover:bg-pine-50"
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
-              </nav>
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                {adminTabs.length > 0 && (
+                  <div className="border-b border-ink/[0.07] p-2">
+                    <div className="label px-3 pb-1 pt-2">Administration</div>
+                    {adminTabs.map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => { setTab(t); closeMenu(); }}
+                        aria-current={tab === t ? "page" : undefined}
+                        className={`flex min-h-[48px] w-full items-center rounded-xl px-3 text-left text-sm font-semibold transition ${
+                          tab === t ? "bg-pine-800 text-white" : "text-ink/80 hover:bg-pine-50"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <nav aria-label="Workspace sections" className="p-2">
+                  <div className="label px-3 pb-1 pt-2">Workspace</div>
+                  {mainTabs.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => { setTab(t); closeMenu(); }}
+                      aria-current={tab === t ? "page" : undefined}
+                      className={`flex min-h-[48px] w-full items-center rounded-xl px-3 text-left text-sm font-medium transition ${
+                        tab === t ? "bg-pine-800 text-white" : "text-ink/75 hover:bg-pine-50"
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </nav>
+              </div>
             ) : (
               <div className="flex-1 px-4 py-4 text-sm text-muted">You are viewing the client portal.</div>
             )}
