@@ -175,6 +175,22 @@ export interface QuickOrderInput {
   cool: boolean;
 }
 
+export interface OrderEditInput {
+  id: number;
+  from: string;
+  to: string;
+  cargo: string;
+  description: string;
+  contact: string;
+  phone: string;
+  instructions: string;
+  qty: number;
+  weight: number;
+  cool: boolean;
+  due: number;
+  urgent: boolean;
+}
+
 export interface ReadinessPatch {
   lift: number;
   cap: number;
@@ -226,6 +242,8 @@ interface Store {
   confirmPickup: (orderId: number, note: string) => Promise<boolean>;
   captureProof: (orderId: number, loc: string) => Promise<boolean>;
   requestAssistance: (orderId: number) => Promise<boolean>;
+  deleteOrder: (orderId: number) => Promise<boolean>;
+  updateOrder: (input: OrderEditInput) => Promise<boolean>;
   submitRequest: (input: NewRequestInput) => Promise<boolean>;
   quickOrder: (input: QuickOrderInput) => Promise<boolean>;
   setDriverOnline: (i: number, online: boolean) => Promise<boolean>;
@@ -580,6 +598,53 @@ export function StoreProvider({
     [transition]
   );
   const requestAssistance = useCallback((orderId: number) => transition(orderId, "assist"), [transition]);
+
+  const deleteOrder = useCallback(
+    async (orderId: number): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/orders/delete", { id: orderId });
+        if (ok) pushToast(`Order NB-${orderId} deleted.`, "success");
+        return ok;
+      }
+      mutateLocal((db) => {
+        db.orders = db.orders.filter((order) => order.id !== orderId);
+        db.msgs = db.msgs.filter((message) => message.id !== orderId);
+      });
+      pushToast(`Order NB-${orderId} deleted.`, "success");
+      return true;
+    },
+    [call, mutateLocal, pushToast]
+  );
+
+  const updateOrder = useCallback(
+    async (input: OrderEditInput): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/orders/update", input);
+        if (ok) pushToast(`Order NB-${input.id} updated.`, "success");
+        return ok;
+      }
+      mutateLocal((db) => {
+        const order = db.orders.find((item) => item.id === input.id);
+        if (!order) return;
+        order.from = input.from;
+        order.to = input.to;
+        order.cargo = input.cargo;
+        order.description = input.description || undefined;
+        order.contact = input.contact || undefined;
+        order.phone = input.phone || undefined;
+        order.instructions = input.instructions;
+        order.qty = input.qty;
+        order.weight = input.weight;
+        order.cool = input.cool;
+        order.due = input.due;
+        order.urgent = input.urgent;
+        order.history = [...order.history, "Order details updated"];
+      });
+      pushToast(`Order NB-${input.id} updated.`, "success");
+      return true;
+    },
+    [call, mutateLocal, pushToast]
+  );
 
   const submitRequest = useCallback(
     async (input: NewRequestInput): Promise<boolean> => {
@@ -1089,6 +1154,8 @@ export function StoreProvider({
       confirmPickup,
       captureProof,
       requestAssistance,
+      deleteOrder,
+      updateOrder,
       submitRequest,
       quickOrder,
       setDriverOnline,
@@ -1114,7 +1181,7 @@ export function StoreProvider({
       db, role, accountType, accountStatus, organizationId, driverIdx, clientIndex, userEmail, displayName, tab, filter,
       activeOrder, ready, notice, dismissNotice, busy, toasts, pushToast, dismissToast, refresh, assignDriver, sendInstruction,
       ackInstruction, resolveCase, reviewProof, confirmPickup, captureProof,
-      requestAssistance, submitRequest, quickOrder, setDriverOnline, saveReadiness,
+      requestAssistance, deleteOrder, updateOrder, submitRequest, quickOrder, setDriverOnline, saveReadiness,
       setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, addStaffMember, inviteClientUser, manageOrgUser, setFinancial, setReminderInterval,
       sendTeamMessage, markTeamRead, setTeamFilter, toggleSavedBenefit,
       saveReviewNote, resetDemo,

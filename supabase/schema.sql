@@ -1056,6 +1056,8 @@ insert into public.permissions (key, description) values
   ('manage-org-users','Manage users in your own organization'),
   ('approve-organizations','Approve or reject client organization registrations'),
   ('manage-staff','Create, suspend or deactivate staff accounts'),
+  ('edit-order','Edit order details'),
+  ('delete-order','Delete orders'),
   ('view-org','View own organization records')
 on conflict (key) do update set description = excluded.description;
 
@@ -1104,6 +1106,10 @@ insert into public.role_permissions (role, permission, allowed)
   select 'Client', key, true from public.permissions
   where key in ('request-delivery','view-org')
 on conflict (role, permission) do update set allowed = excluded.allowed;
+
+-- Only Administrators may edit or delete orders, even if a legacy grant exists.
+delete from public.role_permissions
+  where permission in ('edit-order', 'delete-order') and role <> 'Admin';
 
 -- 5d) Caller helpers. my_role() returns null unless the user is active AND,
 -- for client accounts, the organization is active. Every RLS policy and
@@ -1406,4 +1412,65 @@ returns integer language sql stable security definer set search_path = public as
   select case when p.status = 'active' and p.role = 'Driver' then p.driver_idx else null end
   from public.profiles p
   where p.id = auth.uid() and p.account_type = 'staff'
+$$;
+
+-- Delete an order (Administrator only). Order events and instructions are
+-- removed by their ON DELETE CASCADE foreign keys.
+create or replace function public.delete_order(p_order_id bigint)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_permission('delete-order') then raise exception 'forbidden'; end if;
+  delete from public.orders where id = p_order_id;
+  if not found then raise exception 'not_found:Order not found'; end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Edit operational order details (Administrator only). Pricing, status and
+-- driver assignment are intentionally left untouched.
+create or replace function public.update_order(
+  p_order_id bigint,
+  p_from text,
+  p_to text,
+  p_cargo text,
+  p_description text,
+  p_contact text,
+  p_phone text,
+  p_instructions text,
+  p_qty integer,
+  p_weight numeric,
+  p_cool boolean,
+  p_due integer,
+  p_urgent boolean
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_permission('edit-order') then raise exception 'forbidden'; end if;
+  if btrim(coalesce(p_from, '')) = '' or btrim(coalesce(p_to, '')) = ''
+     or btrim(coalesce(p_cargo, '')) = '' then
+    raise exception 'bad_request:Origin, destination and cargo are required';
+  end if;
+  if p_qty is null or p_qty < 1 or p_weight is null or p_weight < 0
+     or p_due is null or p_due < 0 or p_due > 1439 then
+    raise exception 'bad_request:Invalid quantity, weight or due time';
+  end if;
+  update public.orders set
+    from_site = btrim(p_from),
+    to_site = btrim(p_to),
+    cargo = btrim(p_cargo),
+    description = nullif(btrim(coalesce(p_description, '')), ''),
+    contact = nullif(btrim(coalesce(p_contact, '')), ''),
+    phone = nullif(btrim(coalesce(p_phone, '')), ''),
+    instructions = nullif(btrim(coalesce(p_instructions, '')), ''),
+    qty = p_qty,
+    weight = p_weight,
+    cool = coalesce(p_cool, false),
+    due_mins = p_due,
+    urgent = coalesce(p_urgent, false)
+  where id = p_order_id;
+  if not found then raise exception 'not_found:Order not found'; end if;
+  insert into public.order_events (order_id, actor, event)
+    values (p_order_id, public.my_role(), 'Order details updated');
+  return jsonb_build_object('ok', true);
+end;
 $$;

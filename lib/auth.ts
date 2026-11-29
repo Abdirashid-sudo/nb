@@ -47,6 +47,8 @@ export const PERMISSIONS = {
   "manage-org-users": "Manage users in your own organization",
   "approve-organizations": "Approve or reject client organization registrations",
   "manage-staff": "Create, suspend or deactivate staff accounts",
+  "edit-order": "Edit order details",
+  "delete-order": "Delete orders",
   "view-org": "View own organization records",
 } as const;
 
