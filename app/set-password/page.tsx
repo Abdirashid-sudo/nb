@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase";
+import { Logo } from "@/components/Logo";
 
 export default function SetPasswordPage() {
   const router = useRouter();
@@ -86,9 +87,8 @@ export default function SetPasswordPage() {
   return (
     <div className="grid min-h-dvh place-items-center bg-sand px-4 py-10">
       <div className="w-full max-w-[440px]">
-        <Link href="/" className="mb-4 flex items-center gap-2.5">
-          <span className="grid h-10 w-10 place-items-center rounded-2xl bg-pine-950 text-xl font-black text-lime-soft">✚</span>
-          <span className="text-[16px] font-bold tracking-tight">NB Courier</span>
+        <Link href="/" className="mb-4 inline-flex items-center rounded-xl bg-white p-1.5" aria-label="NB Courier home">
+          <Logo className="h-10 w-auto" priority />
         </Link>
         <div className="card !p-6 sm:!p-8">
           <div className="label">Welcome</div>

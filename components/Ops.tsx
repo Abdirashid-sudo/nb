@@ -57,7 +57,7 @@ export function Financials() {
 export function Administration({ onAddClient }: { onAddClient?: () => void } = {}) {
   const {
     db, role, setDriverOnline, setFinancial, setReminderInterval,
-    reviewOrganization, setProfileStatus, inviteClientUser,
+    reviewOrganization, setProfileStatus, addStaffMember, inviteClientUser,
   } = useStore();
   const [editing, setEditing] = useState<number | null>(null);
   if (!can(role, "admin"))
@@ -226,6 +226,12 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                     email={m.email}
                     onChange={(status) => { void setProfileStatus(m.id, status); }}
                   />
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => { void addStaffMember({ email: m.email, role: m.role, displayName: m.displayName ?? undefined }); }}
+                  >
+                    Reinvite
+                  </button>
                 </div>
               ))}
               {staffMembers.length === 0 && (
@@ -256,6 +262,14 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                       email={m.email}
                       onChange={(status) => { void setProfileStatus(m.id, status); }}
                     />
+                    {m.organizationId && (
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => { void inviteClientUser({ email: m.email, organizationId: m.organizationId as string, role: m.role, displayName: m.displayName ?? undefined }); }}
+                      >
+                        Reinvite
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -320,15 +334,17 @@ function StaffInviteForm() {
           event.preventDefault();
           setSent("");
           setBusy(true);
-          const ok = await addStaffMember({
+          const result = await addStaffMember({
             email: email.trim(),
             role,
             displayName: displayName.trim(),
             driverIdx: role === "Driver" && driverIdx.trim() !== "" ? Number(driverIdx) : null,
           });
           setBusy(false);
-          if (ok) {
-            setSent(`Invitation sent to ${email.trim()}.`);
+          if (result.ok) {
+            setSent(result.emailSent
+              ? `Invitation sent to ${email.trim()}.`
+              : `Account created for ${email.trim()}, but the invitation email could not be sent. Check the email configuration.`);
             setEmail("");
             setDisplayName("");
             setDriverIdx("");
@@ -408,15 +424,17 @@ function ClientUserInviteForm({ organizations }: { organizations: { id?: string;
           event.preventDefault();
           setSent("");
           setBusy(true);
-          const ok = await inviteClientUser({
+          const result = await inviteClientUser({
             email: email.trim(),
             organizationId: selectedOrgId,
             role,
             displayName: displayName.trim(),
           });
           setBusy(false);
-          if (ok) {
-            setSent(`Invitation sent to ${email.trim()}.`);
+          if (result.ok) {
+            setSent(result.emailSent
+              ? `Invitation sent to ${email.trim()}.`
+              : `Account created for ${email.trim()}, but the invitation email could not be sent. Check the email configuration.`);
             setEmail("");
             setDisplayName("");
           }

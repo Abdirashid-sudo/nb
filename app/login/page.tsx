@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase";
 import { isDemoMode, isSupabaseConfigured, safeNextPath } from "@/lib/supabase-config";
 import { DEMO_ACCOUNTS, type DemoAccount } from "@/lib/demo-auth";
+import { Logo } from "@/components/Logo";
 
 export const dynamic = "force-dynamic";
 
@@ -94,9 +95,8 @@ function LoginForm() {
     <div className="min-h-dvh bg-sand">
       <header className="border-b border-ink/[0.08] bg-white/90">
         <div className="mx-auto flex h-16 max-w-[1280px] items-center gap-2.5 px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
-            <span className="grid h-10 w-10 place-items-center rounded-2xl bg-pine-950 text-xl font-black text-lime-soft">✚</span>
-            <span className="text-[16px] font-bold tracking-tight">NB Courier</span>
+          <Link href="/" className="flex items-center" aria-label="NB Courier home">
+            <Logo className="h-11 w-auto" priority />
           </Link>
           <Link href="/" className="btn btn-sm ml-auto">← Back to site</Link>
         </div>

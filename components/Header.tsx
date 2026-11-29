@@ -6,6 +6,7 @@ import { useStore } from "@/lib/store";
 import { isClientRole } from "@/lib/types";
 import { supabaseBrowser } from "@/lib/supabase";
 import { isDemoMode } from "@/lib/supabase-config";
+import { Logo } from "./Logo";
 
 export function Header() {
   const { role, userEmail, displayName, db, driverIdx } = useStore();
@@ -31,20 +32,15 @@ export function Header() {
     <header className="sticky top-0 z-30 bg-pine-950 text-white shadow-[0_1px_0_rgba(255,255,255,0.08)_inset]">
       <div className="mx-auto flex h-16 max-w-[1280px] items-center gap-3 px-4 sm:px-6">
         {/* Brand */}
-        <Link href="/" className="flex min-w-0 items-center gap-2.5">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-lime-soft text-xl font-black text-pine-950 shadow-sm">
-            ✚
+        <Link href="/app" className="flex min-w-0 items-center gap-2.5" aria-label="NB Courier workspace">
+          <span className="shrink-0 rounded-xl bg-white p-1.5 shadow-sm">
+            <Logo className="h-8 w-auto sm:h-9" priority />
           </span>
           <span className="min-w-0 leading-tight">
-            <span className="flex items-center gap-2">
-              <span className="truncate text-[15px] font-bold tracking-tight sm:text-[17px]">
-                NB Courier
-              </span>
-              <span className="hidden rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/70 ring-1 ring-white/15 md:inline">
-                {workspace}
-              </span>
+            <span className="hidden rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white/70 ring-1 ring-white/15 md:inline-flex">
+              {workspace}
             </span>
-            <span className="block truncate text-[11.5px] text-white/60 sm:text-[12px]">
+            <span className="mt-0.5 block truncate text-[11.5px] text-white/60 sm:text-[12px]">
               {role === "Driver"
                 ? `${db.drivers[driverIdx]?.name ?? "Driver"} · fixed account`
                 : `${displayName || role} · fixed account`}

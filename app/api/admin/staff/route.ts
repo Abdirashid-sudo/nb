@@ -5,6 +5,10 @@ import { sendStaffInvitation } from "@/lib/email";
 
 const STAFF_ROLES = ["Admin", "Manager", "Dispatcher", "Driver"];
 
+function isMissingFunction(error: { message: string; code?: string }): boolean {
+  return error.code === "PGRST202" || /could not find the function|schema cache/i.test(error.message);
+}
+
 export async function POST(req: Request) {
   return withCaller(req, async (sb, ctx, body) => {
     if (ctx.role !== "Admin") {
@@ -32,6 +36,7 @@ export async function POST(req: Request) {
 
     const admin = supabaseAdmin();
     if (!admin || !isAdminConfigured()) {
+      console.error("[staff] invitation service not configured", { serviceRolePresent: !!process.env.SUPABASE_SERVICE_ROLE_KEY });
       return NextResponse.json(
         { error: "Staff invitations aren't available right now. Contact your system administrator." },
         { status: 503 }
@@ -59,13 +64,50 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Could not send the invitation. Check the email address and try again." }, { status: 400 });
     }
 
-    const { error } = await sb.rpc("upsert_staff_profile", {
-      p_user_id: link.userId,
-      p_role: role,
-      p_display_name: displayName,
-      p_driver_idx: driverIdx,
-    });
-    if (error) return rpcErrorResponse(error);
+    let provisionError: { message: string; code?: string } | null = (
+      await sb.rpc("upsert_staff_profile", {
+        p_user_id: link.userId,
+        p_role: role,
+        p_display_name: displayName,
+        p_driver_idx: driverIdx,
+      })
+    ).error;
+
+    // Tolerate databases that have not yet re-run the schema: the older
+    // function accepted three arguments. Retry it and set the driver slot
+    // directly so invitations keep working during a rolling deploy.
+    if (provisionError && isMissingFunction(provisionError)) {
+      console.warn("[staff] upsert_staff_profile has no driver-slot argument; using legacy signature");
+      provisionError = (
+        await sb.rpc("upsert_staff_profile", {
+          p_user_id: link.userId,
+          p_role: role,
+          p_display_name: displayName,
+        })
+      ).error;
+
+      if (!provisionError && driverIdx !== null) {
+        const { data: slot, error: slotError } = await admin
+          .from("drivers")
+          .select("slot")
+          .eq("slot", driverIdx)
+          .maybeSingle();
+        if (slotError || !slot) {
+          provisionError = slotError ?? { message: "Unknown driver slot" };
+        } else {
+          const { error: updateError } = await admin
+            .from("profiles")
+            .update({ driver_idx: driverIdx })
+            .eq("id", link.userId);
+          if (updateError) provisionError = updateError;
+        }
+      }
+    }
+
+    if (provisionError) {
+      console.error("[staff] upsert_staff_profile failed", provisionError);
+      return rpcErrorResponse(provisionError);
+    }
 
     const emailResult = link.url
       ? await sendStaffInvitation({

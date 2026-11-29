@@ -28,6 +28,7 @@ export async function POST(req: Request) {
 
     const admin = supabaseAdmin();
     if (!admin || !isAdminConfigured()) {
+      console.error("[client-users] invitation service not configured", { serviceRolePresent: !!process.env.SUPABASE_SERVICE_ROLE_KEY });
       return NextResponse.json(
         { error: "Organization invitations aren't available right now. Contact your system administrator." },
         { status: 503 }
@@ -78,7 +79,10 @@ export async function POST(req: Request) {
       p_organization_id: organizationId,
       p_role: role,
     });
-    if (error) return rpcErrorResponse(error);
+    if (error) {
+      console.error("[client-users] assign_organization_user failed", error);
+      return rpcErrorResponse(error);
+    }
 
     const emailResult = link.url
       ? await sendClientInvitation({

@@ -1363,6 +1363,7 @@ returns jsonb language sql stable security definer set search_path = public as $
     'email', p.email,
     'role', p.role::text,
     'status', p.status,
+    'organization_id', p.organization_id,
     'display_name', p.display_name
   ) order by p.email), '[]'::jsonb)
   from public.profiles p

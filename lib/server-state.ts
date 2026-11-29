@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { supabaseServer } from "./supabase-server";
+import { mapOrgUserRows, mapStaffRows } from "./account-mapping";
 import type { AccountStatus, AccountType, DbShape, Role } from "./types";
 
 export interface CallerCtx {
@@ -284,8 +285,9 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
     sender: p.sender as string,
   }));
 
-  const staff = Array.isArray(staffRes.data) ? (staffRes.data as DbShape["staff"]) : [];
-  const orgUsers = Array.isArray(orgUsersRes.data) ? (orgUsersRes.data as DbShape["orgUsers"]) : [];
+  // The RPCs return jsonb with snake_case keys; map them to the client shape.
+  const staff = mapStaffRows(staffRes.data);
+  const orgUsers = mapOrgUserRows(orgUsersRes.data);
 
   return {
     staff,

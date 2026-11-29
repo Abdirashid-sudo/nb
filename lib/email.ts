@@ -64,13 +64,13 @@ export async function sendEmail(options: {
       replyTo: options.replyTo,
     });
     if (error) {
-      console.error(`[email] failed: ${options.subject}`, error);
+      console.error(`[email] failed from "${from}" for "${options.subject}"`, error);
       return { ok: false, error: error.message };
     }
     return { ok: true };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Email send failed.";
-    console.error(`[email] failed: ${options.subject}`, message);
+    console.error(`[email] failed from "${from}" for "${options.subject}"`, message);
     return { ok: false, error: message };
   }
 }

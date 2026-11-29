@@ -8,6 +8,7 @@ import { ClientPortal, Contracts, NewRequestForm } from "@/components/Client";
 import { Administration, Benefits, Financials, ReviewChecklist, TeamMessages } from "@/components/Ops";
 import { OrderDialog, QuickOrderForm } from "@/components/OrderDialog";
 import { ManageContract, Modal, RegisterClient, TermsForm } from "@/components/AdminDialogs";
+import { GlobalBusy, Toasts } from "@/components/Feedback";
 import { useStore } from "@/lib/store";
 import { allowedTabs, can } from "@/lib/auth";
 import { isClientRole } from "@/lib/types";
@@ -162,6 +163,7 @@ export default function DashboardPage() {
 
   return (
     <div className="min-h-dvh">
+      <GlobalBusy />
       <Header />
       <main className="mx-auto max-w-[1280px] px-4 pb-28 sm:px-6 sm:pb-12">
         {/* Page hero — compact ops-console style */}
@@ -300,6 +302,7 @@ export default function DashboardPage() {
       )}
 
       <OrderDialog />
+      <Toasts />
 
       {dialog?.k === "new-request" && (
           <Modal title="New delivery request" sub="Multi-stop pricing uses the client's customized service terms." onClose={() => setDialog(null)}>

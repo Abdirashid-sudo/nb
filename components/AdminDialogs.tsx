@@ -28,15 +28,18 @@ export function RegisterClient({ onDone }: { onDone: () => void }) {
   const [org, setOrg] = useState("");
   const [contact, setContact] = useState("");
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
   return (
     <form
       className="grid gap-3"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
-        void addClient(org, contact).then((ok) => {
-          if (!ok) { setErr("Enter a unique organization name"); return; }
-          onDone();
-        });
+        setErr("");
+        setBusy(true);
+        const ok = await addClient(org, contact);
+        setBusy(false);
+        if (!ok) { setErr("Enter a unique organization name"); return; }
+        onDone();
       }}
     >
       <label className="grid gap-1.5 text-sm font-semibold">Organization
@@ -46,7 +49,7 @@ export function RegisterClient({ onDone }: { onDone: () => void }) {
         <input className="input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Ops manager name" />
       </label>
       {err && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{err}</p>}
-      <button className="btn btn-primary btn-lg">Create pending account</button>
+      <button className="btn btn-primary btn-lg" disabled={busy} aria-busy={busy}>{busy ? "Creating…" : "Create pending account"}</button>
     </form>
   );
 }
@@ -99,22 +102,24 @@ export function TermsForm({ clientIdx, termIdx, onDone }: { clientIdx: number; t
     returnMode: t.returnMode as string,
     premium: t.premium, tier: t.tier, discount: t.discount,
   });
+  const [busy, setBusy] = useState(false);
   const set = (k: string, v: string | number) => setForm((p) => ({ ...p, [k]: v }));
   return (
     <form
       className="grid gap-3"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
         if (!service.trim()) { alert("Choose a service name."); return; }
-        void saveTerms(clientIdx, service.trim(), {
+        setBusy(true);
+        const ok = await saveTerms(clientIdx, service.trim(), {
           base: +form.base, rate: +form.rate,
           basis: form.basis as "Previous stop" | "Original pickup",
           units: form.units as "Per item" | "Per trip",
           returnMode: form.returnMode as "One way" | "Mileage premium" | "Round trip",
           premium: +form.premium, tier: Math.trunc(+form.tier), discount: +form.discount,
-        }).then((ok) => {
-          if (ok) onDone();
         });
+        setBusy(false);
+        if (ok) onDone();
       }}
     >
       <label className="grid gap-1.5 text-sm font-semibold">Service name
@@ -143,7 +148,7 @@ export function TermsForm({ clientIdx, termIdx, onDone }: { clientIdx: number; t
         <label className="grid gap-1.5 text-sm font-semibold">Full-price items<input className="input tnum" type="number" min={0} step={1} value={form.tier} onChange={(e) => set("tier", +e.target.value)} /></label>
         <label className="grid gap-1.5 text-sm font-semibold">Discount %<input className="input tnum" type="number" min={0} max={100} value={form.discount} onChange={(e) => set("discount", +e.target.value)} /></label>
       </div>
-      <button className="btn btn-primary btn-lg">Save terms</button>
+      <button className="btn btn-primary btn-lg" disabled={busy} aria-busy={busy}>{busy ? "Saving…" : "Save terms"}</button>
     </form>
   );
 }

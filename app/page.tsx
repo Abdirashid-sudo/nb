@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { FleetMap } from "@/components/ui";
 import { WhyWorkWith } from "@/components/WhyWorkWith";
+import { Logo } from "@/components/Logo";
 
 const SERVICES = [
   ["🧪", "Laboratory Specimens", "Transportation of laboratory samples, diagnostic materials and testing supplies between collection and testing facilities."],
@@ -59,12 +60,8 @@ export default function LandingPage() {
       {/* Top nav */}
       <header className="sticky top-0 z-30 border-b border-ink/[0.08] bg-white/90 backdrop-blur">
         <div className="mx-auto flex max-w-[1280px] items-center gap-3 px-4 py-3 sm:px-6">
-          <Link href="/" className="flex min-w-0 items-center gap-2.5">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-pine-950 text-xl font-black text-lime-soft">✚</span>
-            <span className="min-w-0 leading-tight">
-              <span className="block truncate text-[16px] font-bold tracking-tight">NB Courier</span>
-              <span className="block truncate text-[12px] text-muted">Specialized Medical Transportation</span>
-            </span>
+          <Link href="/" className="flex min-w-0 items-center" aria-label="NB Courier home">
+            <Logo className="h-11 w-auto sm:h-12" priority />
           </Link>
           <nav className="ml-auto hidden items-center gap-5 text-sm font-medium text-ink/70 md:flex" aria-label="Site">
             <a href="#services" className="hover:text-ink">Services</a>
@@ -323,11 +320,9 @@ export default function LandingPage() {
 
       <footer className="border-t border-ink/10 bg-white">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-3 px-4 py-5 text-[13px] text-muted sm:px-6">
-          <span className="inline-flex items-center gap-2 font-bold text-ink">
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-pine-950 text-sm font-black text-lime-soft">✚</span>
-            NB Courier
-          </span>
-          <span>· Specialized medical transportation</span>
+          <Link href="/" className="inline-flex items-center" aria-label="NB Courier home">
+            <Logo className="h-9 w-auto" />
+          </Link>
           <span className="ml-auto flex gap-2">
             <Link href="/login" className="btn btn-sm">Sign in</Link>
           </span>
