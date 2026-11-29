@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useStore } from "@/lib/store";
+import { isClientRole } from "@/lib/types";
 import { can } from "@/lib/auth";
 import { reason } from "@/lib/dispatch";
 import { money, timeOf } from "@/lib/seed";
@@ -39,7 +40,7 @@ export function OrderDialog() {
   const isOps = role === "Dispatcher" || role === "Manager" || role === "Admin";
   // Authorization: drivers see only their stops, clients only their account.
   if (isDriver && o.driver !== driverIdx) return null;
-  if (role === "Client" && o.account !== clientIndex) return null;
+  if (isClientRole(role) && o.account !== clientIndex) return null;
   // Server mode returns the driver's 70% share as the value already.
   const displayValue = isDriver && !serverMode ? o.value * 0.7 : o.value;
 

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useStore } from "@/lib/store";
+import { isClientRole } from "@/lib/types";
 import { supabaseBrowser } from "@/lib/supabase";
 import { isDemoMode } from "@/lib/supabase-config";
 
@@ -10,7 +11,7 @@ export function Header() {
   const { role, userEmail, displayName, db, driverIdx } = useStore();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const workspace = role === "Client" ? "Clients" : role === "Driver" ? "Drivers" : "Operations";
+  const workspace = isClientRole(role) ? "Clients" : role === "Driver" ? "Drivers" : "Operations";
 
   const signOut = async () => {
     setBusy(true);
@@ -55,7 +56,7 @@ export function Header() {
         <nav className="ml-auto hidden sm:flex" aria-label="Workspace">
           <span className="seg" aria-live="polite">
             <span className="seg-btn seg-btn-on" aria-current="page">
-              {role === "Client" ? "◈ Clients" : role === "Driver" ? "● Drivers" : "⬣ Operations"}
+              {isClientRole(role) ? "◈ Clients" : role === "Driver" ? "● Drivers" : "⬣ Operations"}
             </span>
             <span className="hidden max-w-[180px] truncate px-3 text-[12px] font-medium text-white/50 lg:inline">
               {userEmail}

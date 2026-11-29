@@ -17,11 +17,40 @@ server-enforced Postgres functions (assignment, pricing, state machine, financia
 - Mobile-first UI: card lists on phones, tables on desktop, bottom-sheet dialogs,
   sticky tabs, bottom nav for drivers, 44px touch targets
 
+## Account structure
+
+Two account types share one portal:
+
+- **NB Courier Staff** — internally provisioned by an Administrator: `Admin`
+  (Administrator), `Manager`, `Dispatcher`, `Driver`.
+- **Client Organization** — self-registers, stays `pending` until an
+  Administrator approves it: `Account Manager`, `Account Supervisor`,
+  `Operational User` (`Client` remains a legacy alias).
+
+`profiles.account_type` (`staff`/`client`) separates the groups;
+`profiles.status` (`active`/`pending`/`suspended`/`deactivated`) drives the
+lifecycle. Client profiles also carry `organization_id`, which points at the
+`clients` row that owns their data. Staff/client roles that are not `active`
+resolve to no role, so RLS and every server function deny them automatically.
+
 ## Auth & authorization
 
 - No role dropdown. `middleware.ts` redirects `/app/*` → `/login` when signed out.
-- `app/app/layout.tsx` loads `profiles` for `auth.uid()`; missing profile → access-pending notice.
+- `app/app/layout.tsx` loads `profiles` for `auth.uid()` and blocks pending,
+  suspended and deactivated accounts (and pending client organizations).
 - `lib/auth.ts` is the UI permission map: `allowedTabs(role, financial)` + `can(role, action)`.
+  The same keys are stored in `public.permissions` / `public.role_permissions`
+  and exposed to SQL through `public.has_permission(key)`, so grants can change
+  without editing authorization checks.
+- **Tenant isolation.** Client-owned rows carry `organization_id` (orders) or
+  `client_id` (rates). RLS compares them to the caller's organization, and the
+  server functions re-check ownership, so changing a URL, request parameter or
+  payload cannot cross organizations.
+- **Registration & approval.** `POST /api/public/register-organization` creates a
+  pending organization; an Administrator approves or rejects it from
+  Administration, or via `review_organization`. Staff profiles are provisioned
+  with `upsert_staff_profile`; organization users are attached with
+  `assign_organization_user` / `manage_organization_user`.
 - **Server enforcement (Supabase mode).** Reads are scoped by RLS (`drivers`, `orders`,
   `instructions`, `team_posts`, …): ops see operational rows, drivers only their
   stops, clients only their account. Authenticated users have **no direct

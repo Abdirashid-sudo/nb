@@ -13,6 +13,9 @@ const ROLE_ICON: Record<DemoAccount["role"], string> = {
   Manager: "◫",
   Admin: "⚙",
   Driver: "●",
+  "Account Manager": "◈",
+  "Account Supervisor": "◈",
+  "Operational User": "◈",
   Client: "◈",
 };
 

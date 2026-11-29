@@ -9,7 +9,8 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type { DbShape, RateTerms, Role } from "./types";
+import type { AccountStatus, AccountType, DbShape, RateTerms, Role } from "./types";
+import { isClientRole } from "./types";
 import { seedDb } from "./seed";
 import { supabaseBrowser, isSupabaseConfigured } from "./supabase";
 import { isDemoMode } from "./supabase-config";
@@ -73,6 +74,8 @@ function mergeDb(parsed: Partial<DbShape> | null | undefined): DbShape {
 function mergeServerDb(parsed: Partial<DbShape> | null | undefined): DbShape {
   const team = parsed && typeof parsed.team === "object" ? parsed.team as Partial<DbShape["team"]> : {};
   return {
+    staff: Array.isArray(parsed?.staff) ? parsed!.staff : [],
+    orgUsers: Array.isArray(parsed?.orgUsers) ? parsed!.orgUsers : [],
     drivers: Array.isArray(parsed?.drivers) ? parsed!.drivers : [],
     orders: Array.isArray(parsed?.orders) ? parsed!.orders : [],
     msgs: Array.isArray(parsed?.msgs) ? parsed!.msgs : [],
@@ -174,9 +177,15 @@ interface Store {
   ready: boolean;
   /** Fixed role from Supabase profiles (or demo session) — never user-selectable. */
   role: Role;
+  /** Staff vs client-organization account type from the profile. */
+  accountType: AccountType;
+  /** Account lifecycle state enforced by the server. */
+  accountStatus: AccountStatus;
+  /** Organization id for client accounts (null for staff). */
+  organizationId: string | null;
   /** Fixed driver slot from profile (role Driver). */
   driverIdx: number;
-  /** Fixed client slot from profile (role Client). */
+  /** Fixed client slot from profile (client roles). */
   clientIndex: number;
   userEmail: string;
   displayName: string;
@@ -206,6 +215,9 @@ interface Store {
   setClientActive: (i: number, active: boolean) => Promise<boolean>;
   saveTerms: (clientIdx: number, service: string, terms: RateTerms) => Promise<boolean>;
   addClient: (name: string, contact: string) => Promise<boolean>;
+  reviewOrganization: (index: number, approve: boolean) => Promise<boolean>;
+  setProfileStatus: (userId: string, status: AccountStatus) => Promise<boolean>;
+  manageOrgUser: (userId: string, role: Role, status: AccountStatus) => Promise<boolean>;
   setFinancial: (v: boolean) => Promise<boolean>;
   setReminderInterval: (v: number) => Promise<boolean>;
   sendTeamMessage: (kind: string, target: string, body: string, freq: string) => Promise<boolean>;
@@ -227,6 +239,9 @@ export function StoreProvider({
   initialClientIdx = 0,
   userEmail = "",
   displayName = "",
+  accountType = "staff",
+  accountStatus = "active",
+  organizationId = null,
 }: {
   children: React.ReactNode;
   initialRole: Role;
@@ -234,6 +249,9 @@ export function StoreProvider({
   initialClientIdx?: number;
   userEmail?: string;
   displayName?: string;
+  accountType?: AccountType;
+  accountStatus?: AccountStatus;
+  organizationId?: string | null;
 }) {
   const [db, setDb] = useState<DbShape>(() => seedDb());
   const dbRef = useRef<DbShape>(db);
@@ -242,7 +260,7 @@ export function StoreProvider({
   const [driverIdx] = useState(initialDriverIdx);
   const [clientIndex] = useState(initialClientIdx);
   const [tab, setTab] = useState(
-    initialRole === "Driver" ? "My route" : initialRole === "Client" ? "Client portal" : "Dispatch board"
+    initialRole === "Driver" ? "My route" : isClientRole(initialRole) ? "Client portal" : "Dispatch board"
   );
   const [filter, setFilter] = useState("All");
   const [activeOrder, setActiveOrder] = useState<number | null>(null);
@@ -623,7 +641,8 @@ export function StoreProvider({
 
   const setClientActive = useCallback(
     async (i: number, active: boolean): Promise<boolean> => {
-      if (SERVER_MODE) return call("/api/contracts/active", { slot: i, active });
+      const slot = dbRef.current.clients[i]?.slot ?? i;
+      if (SERVER_MODE) return call("/api/contracts/active", { slot, active });
       mutateLocal((db) => {
         if (db.clients[i]) db.clients[i].active = active;
       });
@@ -636,7 +655,7 @@ export function StoreProvider({
     async (clientIdx: number, service: string, terms: RateTerms): Promise<boolean> => {
       if (SERVER_MODE) {
         return call("/api/contracts/terms", {
-          slot: clientIdx,
+          slot: dbRef.current.clients[clientIdx]?.slot ?? clientIdx,
           service,
           terms: {
             base: terms.base, rate: terms.rate,
@@ -673,10 +692,48 @@ export function StoreProvider({
           ok = false;
           return;
         }
-        db.clients.push({ name: org, contact, active: false, rates: {} });
+        db.clients.push({ name: org, contact, active: false, status: "pending", rates: {} });
       });
       if (!ok) setNotice("Enter a unique organization name.");
       return ok;
+    },
+    [call, mutateLocal]
+  );
+
+  const reviewOrganization = useCallback(
+    async (i: number, approve: boolean): Promise<boolean> => {
+      const slot = dbRef.current.clients[i]?.slot ?? i;
+      if (SERVER_MODE) return call("/api/admin/organizations", { slot, approve });
+      mutateLocal((db) => {
+        if (!db.clients[i]) return;
+        db.clients[i].status = approve ? "active" : "deactivated";
+        db.clients[i].active = approve;
+      });
+      return true;
+    },
+    [call, mutateLocal]
+  );
+
+  const setProfileStatus = useCallback(
+    async (userId: string, status: AccountStatus): Promise<boolean> => {
+      if (SERVER_MODE) return call("/api/admin/profiles/status", { userId, status });
+      mutateLocal((db) => {
+        const member = db.staff?.find((m) => m.id === userId);
+        if (member) member.status = status;
+      });
+      return true;
+    },
+    [call, mutateLocal]
+  );
+
+  const manageOrgUser = useCallback(
+    async (userId: string, role: Role, status: AccountStatus): Promise<boolean> => {
+      if (SERVER_MODE) return call("/api/org/users", { userId, role, status });
+      mutateLocal((db) => {
+        const member = db.orgUsers?.find((u) => u.id === userId);
+        if (member) { member.role = role; member.status = status; }
+      });
+      return true;
     },
     [call, mutateLocal]
   );
@@ -835,6 +892,9 @@ export function StoreProvider({
     () => ({
       db,
       role,
+      accountType,
+      accountStatus,
+      organizationId,
       driverIdx,
       clientIndex,
       userEmail,
@@ -866,6 +926,9 @@ export function StoreProvider({
       setClientActive,
       saveTerms,
       addClient,
+      reviewOrganization,
+      setProfileStatus,
+      manageOrgUser,
       setFinancial,
       setReminderInterval,
       sendTeamMessage,
@@ -876,11 +939,11 @@ export function StoreProvider({
       resetDemo,
     }),
     [
-      db, role, driverIdx, clientIndex, userEmail, displayName, tab, filter,
+      db, role, accountType, accountStatus, organizationId, driverIdx, clientIndex, userEmail, displayName, tab, filter,
       activeOrder, ready, notice, dismissNotice, refresh, assignDriver, sendInstruction,
       ackInstruction, resolveCase, reviewProof, confirmPickup, captureProof,
       requestAssistance, submitRequest, quickOrder, setDriverOnline, saveReadiness,
-      setClientActive, saveTerms, addClient, setFinancial, setReminderInterval,
+      setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, manageOrgUser, setFinancial, setReminderInterval,
       sendTeamMessage, markTeamRead, setTeamFilter, toggleSavedBenefit,
       saveReviewNote, resetDemo,
     ]

@@ -1,4 +1,32 @@
-export type Role = "Dispatcher" | "Manager" | "Admin" | "Driver" | "Client";
+export const STAFF_ROLES = ["Admin", "Manager", "Dispatcher", "Driver"] as const;
+export const CLIENT_ROLES = [
+  "Account Manager",
+  "Account Supervisor",
+  "Operational User",
+] as const;
+
+export type StaffRole = (typeof STAFF_ROLES)[number];
+export type ClientRole = (typeof CLIENT_ROLES)[number];
+/** "Client" is kept as a legacy alias for the original single client role. */
+export type Role = StaffRole | ClientRole | "Client";
+
+export type AccountType = "staff" | "client";
+export type AccountStatus = "active" | "pending" | "suspended" | "deactivated";
+
+export const ACCOUNT_STATUSES: AccountStatus[] = [
+  "active",
+  "pending",
+  "suspended",
+  "deactivated",
+];
+
+export function isClientRole(role: Role): boolean {
+  return role === "Client" || (CLIENT_ROLES as readonly string[]).includes(role);
+}
+
+export function isStaffRole(role: Role): boolean {
+  return !isClientRole(role);
+}
 
 export type OrderStatus =
   | "Unassigned"
@@ -71,9 +99,13 @@ export interface RateTerms {
 
 export interface Client {
   id?: string;
+  slot?: number;
   name: string;
   contact?: string;
   active: boolean;
+  status?: AccountStatus;
+  registrationEmail?: string;
+  registrationNote?: string;
   rates: Record<string, RateTerms>;
 }
 
@@ -112,7 +144,27 @@ export interface TeamState {
   filter: string;
 }
 
+export interface StaffMember {
+  id: string;
+  email: string;
+  role: Role;
+  accountType: AccountType;
+  status: AccountStatus;
+  organizationId: string | null;
+  displayName: string | null;
+}
+
+export interface OrgUser {
+  id: string;
+  email: string;
+  role: Role;
+  status: AccountStatus;
+  displayName: string | null;
+}
+
 export interface DbShape {
+  staff?: StaffMember[];
+  orgUsers?: OrgUser[];
   drivers: Driver[];
   orders: Order[];
   msgs: InstructionMsg[];

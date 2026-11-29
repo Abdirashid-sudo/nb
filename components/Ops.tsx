@@ -54,7 +54,7 @@ export function Financials() {
 }
 
 export function Administration() {
-  const { db, role, setDriverOnline, setFinancial, setReminderInterval } = useStore();
+  const { db, role, setDriverOnline, setFinancial, setReminderInterval, reviewOrganization, setProfileStatus } = useStore();
   const [editing, setEditing] = useState<number | null>(null);
   if (!can(role, "admin"))
     return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Fleet administration is restricted to Manager and Admin.</p></Card>;
@@ -110,6 +110,63 @@ export function Administration() {
             </select>
           </p>
         </Card>
+      )}
+      {role === "Admin" && (
+        <>
+          <Card>
+            <SectionHeader
+              eyebrow="Client organizations"
+              title="Registration approvals"
+              sub="Approve a pending organization before its users can access the workspace."
+            />
+            <div className="mt-3 grid gap-2.5">
+              {db.clients
+                .map((c, i) => ({ c, i }))
+                .filter(({ c }) => (c.status ?? (c.active ? "active" : "pending")) === "pending")
+                .map(({ c, i }) => (
+                  <div key={c.id ?? c.name} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-sm">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-bold">{c.name}</div>
+                      <div className="truncate text-[12.5px] text-muted">
+                        {c.contact || c.registrationEmail || "No contact on file"}
+                      </div>
+                    </div>
+                    <button className="btn btn-sm btn-primary" onClick={() => { void reviewOrganization(i, true); }}>Approve</button>
+                    <button className="btn btn-sm" onClick={() => { void reviewOrganization(i, false); }}>Reject</button>
+                  </div>
+                ))}
+              {db.clients.every((c) => (c.status ?? (c.active ? "active" : "pending")) !== "pending") && (
+                <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No organizations pending review.</p>
+              )}
+            </div>
+          </Card>
+          <Card>
+            <SectionHeader
+              eyebrow="Workforce"
+              title="Staff accounts"
+              sub="Activate or suspend internal NB Courier staff accounts."
+            />
+            <div className="mt-3 grid gap-2.5">
+              {(db.staff ?? []).filter((m) => m.accountType === "staff").map((m) => (
+                <div key={m.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-bold">{m.displayName || m.email}</div>
+                    <div className="truncate text-[12.5px] text-muted">{m.role} · {m.email}</div>
+                  </div>
+                  <Badge tone={m.status === "active" ? "green" : m.status === "pending" ? "amber" : "red"}>{m.status}</Badge>
+                  {m.status === "active" ? (
+                    <button className="btn btn-sm" onClick={() => { void setProfileStatus(m.id, "suspended"); }}>Suspend</button>
+                  ) : (
+                    <button className="btn btn-sm" onClick={() => { void setProfileStatus(m.id, "active"); }}>Activate</button>
+                  )}
+                </div>
+              ))}
+              {(db.staff ?? []).length === 0 && (
+                <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No staff accounts loaded.</p>
+              )}
+            </div>
+          </Card>
+        </>
       )}
     </div>
   );

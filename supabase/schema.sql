@@ -478,7 +478,7 @@ begin
   if v_role = 'Client' and p_account_slot <> public.my_client_slot() then
     raise exception 'forbidden';
   end if;
-  if v_role not in ('Client', 'Dispatcher', 'Manager', 'Admin') then
+  if not public.has_permission('request-delivery') then
     raise exception 'forbidden';
   end if;
   select * into v_terms from public.client_rates where client_id = v_client_id and service = p_service;
@@ -502,11 +502,11 @@ begin
     if v_idx = 0 then v_base := v_terms.base; else v_base := 0; end if;
     v_value := round((v_base + v_bill * v_terms.rate * v_factor * v_units) * 100) / 100;
     insert into public.orders (
-      account_slot, from_site, to_site, cargo, description, contact, phone,
+      account_slot, organization_id, from_site, to_site, cargo, description, contact, phone,
       instructions, qty, weight, cool, due_mins, route_mins, route_mi,
       value, breakdown, driver_slot, status, urgent, issue, failed
     ) values (
-      p_account_slot, v_prev, v_dest, p_service, nullif(p_contents, ''), nullif(p_contact, ''),
+      p_account_slot, v_client_id, v_prev, v_dest, p_service, nullif(p_contents, ''), nullif(p_contact, ''),
       nullif(p_phone, ''), nullif(p_instructions, ''), v_qty, p_weight, p_cool,
       p_due, greatest(5, v_leg * 2), v_leg, v_value,
       'Base ' || public.money_fmt(v_base) || ' + ' || v_bill || ' mi × $' || public.num_fmt(v_terms.rate)
@@ -781,7 +781,10 @@ create or replace function public.set_client_active(p_slot integer, p_active boo
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
   if public.my_role() not in ('Manager', 'Admin') then raise exception 'forbidden'; end if;
-  update public.clients set active = p_active where slot = p_slot;
+  update public.clients
+    set active = p_active,
+        status = case when p_active then 'active' else 'suspended' end
+    where slot = p_slot;
   if not found then raise exception 'client_not_found'; end if;
   return jsonb_build_object('ok', true);
 end;
@@ -834,8 +837,8 @@ begin
     raise exception 'bad_request:Enter a unique organization name';
   end if;
   select coalesce(max(slot), -1) + 1 into v_slot from public.clients;
-  insert into public.clients (slot, name, contact, active)
-    values (v_slot, p_name, nullif(p_contact, ''), false);
+  insert into public.clients (slot, name, contact, active, status)
+    values (v_slot, p_name, nullif(p_contact, ''), false, 'pending');
   return jsonb_build_object('ok', true, 'slot', v_slot);
 end;
 $$;
@@ -913,6 +916,10 @@ begin
   insert into public.order_events (order_id, actor, event)
     select o.id, 'Portal', 'Order received · Portal' from public.orders o;
 
+  update public.clients set status = case when active then 'active' else 'pending' end;
+  update public.orders o set organization_id = c.id
+    from public.clients c where c.slot = o.account_slot;
+
   insert into public.app_settings (id, financial, reminder_interval)
     values ('global', true, 5)
     on conflict (id) do update set financial = true, reminder_interval = 5;
@@ -940,3 +947,452 @@ create policy "Allow all for demo (replace in prod)"
 insert into storage.buckets (id, name, public)
 values ('proofs', 'proofs', false)
 on conflict (id) do nothing;
+
+-- =====================================================================
+-- 5) Account structure, organization tenancy and configurable RBAC
+--    Adds staff/client account types, client sub-roles, account status,
+--    organization_id tenancy, permission tables and the registration and
+--    approval workflow. Safe to re-run.
+-- =====================================================================
+
+-- 5a) Client-organization roles. "Client" remains a legacy alias.
+alter type user_role add value if not exists 'Account Manager';
+alter type user_role add value if not exists 'Account Supervisor';
+alter type user_role add value if not exists 'Operational User';
+
+-- 5b) Account type, lifecycle and tenancy columns.
+alter table public.profiles add column if not exists account_type text not null default 'staff';
+alter table public.profiles add column if not exists status text not null default 'active';
+alter table public.profiles add column if not exists organization_id uuid;
+
+alter table public.clients add column if not exists status text not null default 'pending';
+alter table public.clients add column if not exists registration_email text;
+alter table public.clients add column if not exists registration_note text;
+alter table public.clients add column if not exists approved_at timestamptz;
+alter table public.clients add column if not exists approved_by uuid;
+
+alter table public.orders add column if not exists organization_id uuid;
+
+-- Backfill rows created before this section existed.
+update public.profiles
+  set account_type = 'client'
+  where role::text in ('Client','Account Manager','Account Supervisor','Operational User')
+    and account_type = 'staff';
+update public.profiles p
+  set organization_id = c.id
+  from public.clients c
+  where p.organization_id is null and p.client_idx is not null
+    and c.slot = p.client_idx and p.account_type = 'client';
+update public.clients set status = 'active' where active and status = 'pending';
+update public.orders o
+  set organization_id = c.id
+  from public.clients c
+  where o.organization_id is null and o.account_slot is not null
+    and c.slot = o.account_slot;
+
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'profiles_account_type_check') then
+    alter table public.profiles add constraint profiles_account_type_check
+      check (account_type in ('staff','client'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_status_check') then
+    alter table public.profiles add constraint profiles_status_check
+      check (status in ('active','pending','suspended','deactivated'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'clients_status_check') then
+    alter table public.clients add constraint clients_status_check
+      check (status in ('active','pending','suspended','deactivated'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_organization_fk') then
+    alter table public.profiles add constraint profiles_organization_fk
+      foreign key (organization_id) references public.clients(id) on delete set null;
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'orders_organization_fk') then
+    alter table public.orders add constraint orders_organization_fk
+      foreign key (organization_id) references public.clients(id) on delete set null;
+  end if;
+end $$;
+
+create index if not exists profiles_organization_idx on public.profiles(organization_id);
+create index if not exists clients_status_idx on public.clients(status);
+create index if not exists orders_organization_idx on public.orders(organization_id);
+
+-- 5c) Configurable RBAC: permission catalogue + role grants.
+create table if not exists public.permissions (
+  key text primary key,
+  description text not null default ''
+);
+create table if not exists public.role_permissions (
+  role text not null,
+  permission text not null references public.permissions(key) on delete cascade,
+  allowed boolean not null default true,
+  primary key (role, permission)
+);
+alter table public.permissions enable row level security;
+alter table public.role_permissions enable row level security;
+
+drop policy if exists "permissions readable" on public.permissions;
+create policy "permissions readable" on public.permissions
+  for select to authenticated using (true);
+drop policy if exists "role permissions readable" on public.role_permissions;
+create policy "role permissions readable" on public.role_permissions
+  for select to authenticated using (true);
+
+insert into public.permissions (key, description) values
+  ('assign','Assign a driver to an order'),
+  ('message-driver','Send instructions to drivers'),
+  ('review-proof','Approve or reject delivery confirmation'),
+  ('resolve-case','Resolve operational exceptions'),
+  ('quick-order','Create an operations quick order'),
+  ('new-request-ops','Create a request on behalf of a client'),
+  ('financials','View order values and financials'),
+  ('admin','Manage fleet and access policy'),
+  ('contracts','Manage client service arrangements'),
+  ('pickup','Confirm a pickup'),
+  ('deliver','Confirm a delivery'),
+  ('acknowledge','Acknowledge instructions'),
+  ('request-delivery','Create and track delivery requests'),
+  ('compose','Compose team messages'),
+  ('manage-org-users','Manage users in your own organization'),
+  ('approve-organizations','Approve or reject client organization registrations'),
+  ('manage-staff','Create, suspend or deactivate staff accounts'),
+  ('view-org','View own organization records')
+on conflict (key) do update set description = excluded.description;
+
+-- Administrator: every permission.
+insert into public.role_permissions (role, permission, allowed)
+  select 'Admin', key, true from public.permissions
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+-- Manager: operations, arrangements and approval (no staff administration).
+insert into public.role_permissions (role, permission, allowed)
+  select 'Manager', key, true from public.permissions
+  where key in ('assign','message-driver','review-proof','resolve-case','quick-order',
+    'new-request-ops','financials','admin','contracts','request-delivery','compose')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+-- Dispatcher: delivery coordination only.
+insert into public.role_permissions (role, permission, allowed)
+  select 'Dispatcher', key, true from public.permissions
+  where key in ('assign','message-driver','review-proof','resolve-case','quick-order',
+    'new-request-ops','request-delivery','compose')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+-- Driver: execute assigned deliveries.
+insert into public.role_permissions (role, permission, allowed)
+  select 'Driver', key, true from public.permissions
+  where key in ('pickup','deliver','acknowledge')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+-- Client organization roles.
+insert into public.role_permissions (role, permission, allowed)
+  select 'Account Manager', key, true from public.permissions
+  where key in ('request-delivery','compose','manage-org-users','view-org')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+insert into public.role_permissions (role, permission, allowed)
+  select 'Account Supervisor', key, true from public.permissions
+  where key in ('request-delivery','compose','view-org')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+insert into public.role_permissions (role, permission, allowed)
+  select 'Operational User', key, true from public.permissions
+  where key in ('request-delivery','view-org')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+insert into public.role_permissions (role, permission, allowed)
+  select 'Client', key, true from public.permissions
+  where key in ('request-delivery','view-org')
+on conflict (role, permission) do update set allowed = excluded.allowed;
+
+-- 5d) Caller helpers. my_role() returns null unless the user is active AND,
+-- for client accounts, the organization is active. Every RLS policy and
+-- server function therefore denies suspended/pending accounts automatically.
+create or replace function public.my_role()
+returns text language sql stable security definer set search_path = public as $$
+  select case
+    when p.status <> 'active' then null
+    when p.account_type = 'client' and p.organization_id is not null
+      and (c.id is null or c.status <> 'active') then null
+    else p.role::text
+  end
+  from public.profiles p
+  left join public.clients c on c.id = p.organization_id
+  where p.id = auth.uid()
+$$;
+
+create or replace function public.my_account_type()
+returns text language sql stable security definer set search_path = public as $$
+  select p.account_type from public.profiles p
+  where p.id = auth.uid() and p.status = 'active'
+$$;
+
+create or replace function public.my_organization_id()
+returns uuid language sql stable security definer set search_path = public as $$
+  select case when p.status = 'active' and c.status = 'active' then p.organization_id else null end
+  from public.profiles p
+  left join public.clients c on c.id = p.organization_id
+  where p.id = auth.uid() and p.account_type = 'client'
+$$;
+
+create or replace function public.my_client_slot()
+returns integer language sql stable security definer set search_path = public as $$
+  select coalesce(p.client_idx, c.slot)
+  from public.profiles p
+  left join public.clients c on c.id = p.organization_id
+  where p.id = auth.uid() and p.account_type = 'client'
+    and p.status = 'active'
+    and (p.organization_id is null or c.status = 'active')
+$$;
+
+-- Returns the caller's organization id regardless of approval status so a
+-- pending organization can read its own registration row only.
+create or replace function public.my_org_id_any_status()
+returns uuid language sql stable security definer set search_path = public as $$
+  select organization_id from public.profiles
+  where id = auth.uid() and account_type = 'client'
+$$;
+
+create or replace function public.is_ops()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.my_role() in ('Dispatcher', 'Manager', 'Admin')
+$$;
+
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.my_role() = 'Admin'
+$$;
+
+create or replace function public.is_active_user()
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.my_role() is not null
+$$;
+
+create or replace function public.has_permission(p_permission text)
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select rp.allowed from public.role_permissions rp
+    where rp.role = public.my_role() and rp.permission = p_permission
+  ), false)
+$$;
+
+-- 5e) Re-scope the client-facing read policies to organization_id. This adds
+-- tenant isolation even when several users share one organization, and keeps
+-- the slot-based checks for older databases.
+drop policy if exists "clients scoped read" on public.clients;
+create policy "clients scoped read" on public.clients for select to authenticated
+  using (
+    public.is_ops()
+    or slot = public.my_client_slot()
+    or id = public.my_org_id_any_status()
+  );
+
+drop policy if exists "rates scoped read" on public.client_rates;
+create policy "rates scoped read" on public.client_rates for select to authenticated
+  using (
+    public.is_ops()
+    or client_id = public.my_organization_id()
+    or client_id in (select id from public.clients where slot = public.my_client_slot())
+  );
+
+drop policy if exists "orders scoped read" on public.orders;
+create policy "orders scoped read" on public.orders for select to authenticated
+  using (
+    public.is_ops()
+    or driver_slot = public.my_driver_slot()
+    or account_slot = public.my_client_slot()
+    or organization_id = public.my_organization_id()
+  );
+
+drop policy if exists "events scoped read" on public.order_events;
+create policy "events scoped read" on public.order_events for select to authenticated
+  using (
+    exists (
+      select 1 from public.orders o
+      where o.id = public.order_events.order_id
+        and (
+          public.is_ops()
+          or o.driver_slot = public.my_driver_slot()
+          or o.account_slot = public.my_client_slot()
+          or o.organization_id = public.my_organization_id()
+        )
+    )
+  );
+
+-- 5f) Registration + approval workflow.
+create or replace function public.register_organization(
+  p_name text, p_contact text, p_email text, p_note text default ''
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_slot integer;
+  v_id uuid;
+begin
+  if length(btrim(coalesce(p_name, ''))) < 2 then
+    raise exception 'bad_request:Organization name is required';
+  end if;
+  if exists (select 1 from public.clients where lower(name) = lower(btrim(p_name))) then
+    raise exception 'bad_request:That organization already has an account or pending request';
+  end if;
+  select coalesce(max(slot), -1) + 1 into v_slot from public.clients;
+  insert into public.clients
+    (slot, name, contact, active, status, registration_email, registration_note)
+    values (
+      v_slot, btrim(p_name), nullif(btrim(coalesce(p_contact, '')), ''),
+      false, 'pending', nullif(btrim(coalesce(p_email, '')), ''),
+      nullif(btrim(coalesce(p_note, '')), '')
+    )
+    returning id into v_id;
+  return jsonb_build_object('ok', true, 'organization_id', v_id, 'status', 'pending');
+end;
+$$;
+grant execute on function public.register_organization(text, text, text, text) to anon, authenticated;
+
+create or replace function public.review_organization(p_organization_id uuid, p_approve boolean)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_status text;
+begin
+  if not public.has_permission('approve-organizations') then raise exception 'forbidden'; end if;
+  v_status := case when p_approve then 'active' else 'deactivated' end;
+  update public.clients
+    set status = v_status, active = p_approve,
+        approved_at = now(), approved_by = auth.uid()
+    where id = p_organization_id
+      and status in ('pending', 'suspended', 'deactivated');
+  if not found then raise exception 'not_found:No pending organization found'; end if;
+  return jsonb_build_object('ok', true, 'status', v_status);
+end;
+$$;
+
+-- 5g) Staff account lifecycle. Auth users are created in Supabase Auth; an
+-- administrator then provisions the profile and its staff role here.
+create or replace function public.upsert_staff_profile(
+  p_user_id uuid, p_role text, p_display_name text default ''
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_email text;
+begin
+  if not public.has_permission('manage-staff') then raise exception 'forbidden'; end if;
+  if p_role not in ('Admin', 'Manager', 'Dispatcher', 'Driver') then
+    raise exception 'bad_request:Invalid staff role';
+  end if;
+  select email into v_email from auth.users where id = p_user_id;
+  if v_email is null then raise exception 'not_found:Auth user not found'; end if;
+  insert into public.profiles
+    (id, email, role, account_type, status, display_name, driver_idx, client_idx, organization_id)
+    values (p_user_id, v_email, p_role::user_role, 'staff', 'active',
+      nullif(btrim(coalesce(p_display_name, '')), ''), null, null, null)
+    on conflict (id) do update set
+      role = excluded.role,
+      account_type = 'staff',
+      status = 'active',
+      display_name = coalesce(excluded.display_name, profiles.display_name),
+      driver_idx = case when excluded.role = 'Driver' then profiles.driver_idx else null end,
+      client_idx = null,
+      organization_id = null;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.assign_organization_user(
+  p_user_id uuid, p_organization_id uuid, p_role text
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_slot integer; v_status text;
+begin
+  if not public.has_permission('manage-staff') then raise exception 'forbidden'; end if;
+  if p_role not in ('Account Manager', 'Account Supervisor', 'Operational User') then
+    raise exception 'bad_request:Invalid client role';
+  end if;
+  select slot, status into v_slot, v_status from public.clients where id = p_organization_id;
+  if not found then raise exception 'not_found:Organization not found'; end if;
+  if v_status <> 'active' then raise exception 'bad_request:Organization is not active'; end if;
+  update public.profiles
+    set role = p_role::user_role, account_type = 'client', status = 'active',
+        organization_id = p_organization_id, client_idx = v_slot, driver_idx = null
+    where id = p_user_id;
+  if not found then raise exception 'not_found:User not found'; end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.set_profile_status(p_user_id uuid, p_status text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_permission('manage-staff') then raise exception 'forbidden'; end if;
+  if p_status not in ('active', 'pending', 'suspended', 'deactivated') then
+    raise exception 'bad_request:Unknown account status';
+  end if;
+  if p_user_id = auth.uid() and p_status <> 'active' then
+    raise exception 'bad_request:You cannot suspend or deactivate your own account';
+  end if;
+  update public.profiles set status = p_status where id = p_user_id;
+  if not found then raise exception 'not_found:User not found'; end if;
+  return jsonb_build_object('ok', true, 'status', p_status);
+end;
+$$;
+
+create or replace function public.list_profiles()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', p.id,
+    'email', p.email,
+    'role', p.role::text,
+    'account_type', p.account_type,
+    'status', p.status,
+    'organization_id', p.organization_id,
+    'display_name', p.display_name
+  ) order by p.email), '[]'::jsonb)
+  from public.profiles p
+  where public.has_permission('manage-staff')
+$$;
+
+-- Organization-scoped user administration: an Account Manager may change
+-- roles/status only for users that already belong to their own organization.
+create or replace function public.list_organization_users()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', p.id,
+    'email', p.email,
+    'role', p.role::text,
+    'status', p.status,
+    'display_name', p.display_name
+  ) order by p.email), '[]'::jsonb)
+  from public.profiles p
+  where public.has_permission('view-org')
+    and p.organization_id = public.my_organization_id()
+$$;
+
+create or replace function public.manage_organization_user(
+  p_user_id uuid, p_role text, p_status text
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_org uuid := public.my_organization_id();
+begin
+  if not public.has_permission('manage-org-users') then raise exception 'forbidden'; end if;
+  if v_org is null then raise exception 'forbidden'; end if;
+  if p_role not in ('Account Manager', 'Account Supervisor', 'Operational User') then
+    raise exception 'bad_request:Invalid client role';
+  end if;
+  if p_status not in ('active', 'suspended') then
+    raise exception 'bad_request:Invalid account status';
+  end if;
+  if p_user_id = auth.uid() and p_status <> 'active' then
+    raise exception 'bad_request:You cannot suspend your own account';
+  end if;
+  update public.profiles
+    set role = p_role::user_role, status = p_status
+    where id = p_user_id and organization_id = v_org;
+  if not found then raise exception 'not_found:User not found in your organization'; end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+-- Driver slot is only exposed for an active staff Driver, so a suspended or
+-- deactivated driver cannot read their former route through RLS.
+create or replace function public.my_driver_slot()
+returns integer language sql stable security definer set search_path = public as $$
+  select case when p.status = 'active' and p.role = 'Driver' then p.driver_idx else null end
+  from public.profiles p
+  where p.id = auth.uid() and p.account_type = 'staff'
+$$;
