@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { rpcErrorResponse, withCaller } from "@/lib/server-state";
 import { generateAccountLink, isAdminConfigured, supabaseAdmin } from "@/lib/supabase-admin";
 import { sendStaffInvitation } from "@/lib/email";
+import { normalizeStaffDetails, staffDetailsError, type StaffDetails } from "@/lib/account-fields";
 
 const STAFF_ROLES = ["Admin", "Manager", "Dispatcher", "Driver"];
 
@@ -18,6 +19,20 @@ export async function POST(req: Request) {
     const email = String(body.email ?? "").trim().toLowerCase();
     const role = String(body.role ?? "");
     const displayName = String(body.displayName ?? "").trim();
+    const details: StaffDetails = normalizeStaffDetails({
+      staffKind: body.staffKind === "company" ? "company" : "individual",
+      companyName: String(body.companyName ?? ""),
+      firstName: String(body.firstName ?? ""),
+      lastName: String(body.lastName ?? ""),
+      middleInitial: String(body.middleInitial ?? ""),
+      ssn: String(body.ssn ?? ""),
+      tin: String(body.tin ?? ""),
+      address1: String(body.address1 ?? ""),
+      address2: String(body.address2 ?? ""),
+      city: String(body.city ?? ""),
+      state: String(body.state ?? ""),
+      zip: String(body.zip ?? ""),
+    });
     const driverIdxRaw = body.driverIdx;
     const driverIdx =
       driverIdxRaw === undefined || driverIdxRaw === null || driverIdxRaw === ""
@@ -33,7 +48,6 @@ export async function POST(req: Request) {
     if (driverIdx !== null && (!Number.isInteger(driverIdx) || driverIdx < 0)) {
       return NextResponse.json({ error: "Invalid driver slot." }, { status: 400 });
     }
-
     const admin = supabaseAdmin();
     if (!admin || !isAdminConfigured()) {
       console.error("[staff] invitation service not configured", { serviceRolePresent: !!process.env.SUPABASE_SERVICE_ROLE_KEY });
@@ -59,6 +73,15 @@ export async function POST(req: Request) {
       );
     }
 
+    // Existing staff can be re-invited even when their profile predates the
+    // identity fields; editing enforces the full details separately.
+    if (!existing) {
+      const invalidDetails = staffDetailsError(details);
+      if (invalidDetails) {
+        return NextResponse.json({ error: invalidDetails }, { status: 400 });
+      }
+    }
+
     const link = await generateAccountLink(email, displayName);
     if (!link.userId) {
       return NextResponse.json({ error: "Could not send the invitation. Check the email address and try again." }, { status: 400 });
@@ -70,6 +93,18 @@ export async function POST(req: Request) {
         p_role: role,
         p_display_name: displayName,
         p_driver_idx: driverIdx,
+        p_first_name: details.firstName,
+        p_last_name: details.lastName,
+        p_middle_initial: details.middleInitial,
+        p_staff_kind: details.staffKind,
+        p_company_name: details.companyName,
+        p_ssn: details.ssn,
+        p_tin: details.tin,
+        p_address_1: details.address1,
+        p_address_2: details.address2,
+        p_city: details.city,
+        p_state: details.state,
+        p_zip: details.zip,
       })
     ).error;
 
@@ -83,6 +118,18 @@ export async function POST(req: Request) {
           p_user_id: link.userId,
           p_role: role,
           p_display_name: displayName,
+          p_first_name: details.firstName,
+          p_last_name: details.lastName,
+          p_middle_initial: details.middleInitial,
+          p_staff_kind: details.staffKind,
+          p_company_name: details.companyName,
+          p_ssn: details.ssn,
+          p_tin: details.tin,
+          p_address_1: details.address1,
+          p_address_2: details.address2,
+          p_city: details.city,
+          p_state: details.state,
+          p_zip: details.zip,
         })
       ).error;
 

@@ -148,7 +148,7 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
   const [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes, staffRes, orgUsersRes] =
     await Promise.all([
       sb.from("drivers").select("slot,name,car,lift,cap,cool,online,uniform,clear").order("slot"),
-      sb.from("clients").select("id,slot,name,contact,active,status,registration_email,registration_note").order("slot"),
+      sb.from("clients").select("id,slot,name,contact,first_name,last_name,gender,company_address,phone,contact_name,contact_phone,contact_email,active,status,registration_email,registration_note").order("slot"),
       sb.from("client_rates").select("client_id,service,base,rate,return_mode,premium,basis,units,tier,discount"),
       sb.from("orders").select("*").order("id"),
       sb.from("order_events").select("order_id,actor,event,created_at").order("created_at"),
@@ -197,6 +197,14 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       slot: Number(c.slot),
       name: c.name as string,
       contact: (c.contact as string | null) ?? undefined,
+      firstName: (c.first_name as string | null) ?? undefined,
+      lastName: (c.last_name as string | null) ?? undefined,
+      gender: (c.gender as string | null) ?? undefined,
+      companyAddress: (c.company_address as string | null) ?? undefined,
+      phone: (c.phone as string | null) ?? undefined,
+      contactName: (c.contact_name as string | null) ?? undefined,
+      contactPhone: (c.contact_phone as string | null) ?? undefined,
+      contactEmail: (c.contact_email as string | null) ?? undefined,
       active: !!c.active,
       status: (c.status as DbShape["clients"][number]["status"]) ?? (c.active ? "active" : "pending"),
       registrationEmail: (c.registration_email as string | null) ?? undefined,

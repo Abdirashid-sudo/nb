@@ -827,18 +827,58 @@ begin
 end;
 $$;
 
-create or replace function public.add_client(p_name text, p_contact text)
+drop function if exists public.add_client(text, text);
+create or replace function public.add_client(
+  p_name text,
+  p_first_name text default '',
+  p_last_name text default '',
+  p_gender text default '',
+  p_company_address text default '',
+  p_phone text default '',
+  p_contact_name text default '',
+  p_contact_phone text default '',
+  p_contact_email text default ''
+)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare v_slot integer;
 begin
   if public.my_role() not in ('Manager', 'Admin') then raise exception 'forbidden'; end if;
-  if p_name = '' then raise exception 'bad_request:Organization name is required'; end if;
-  if exists (select 1 from public.clients where lower(name) = lower(p_name)) then
+  if length(btrim(coalesce(p_name, ''))) < 2 then
+    raise exception 'bad_request:Organization name is required';
+  end if;
+  if btrim(coalesce(p_first_name, '')) = '' or btrim(coalesce(p_last_name, '')) = '' then
+    raise exception 'bad_request:First and last name are required';
+  end if;
+  if p_gender not in ('male','female','undisclosed') then
+    raise exception 'bad_request:Select a gender option';
+  end if;
+  if btrim(coalesce(p_company_address, '')) = '' then
+    raise exception 'bad_request:Company address is required';
+  end if;
+  if btrim(coalesce(p_phone, '')) = '' then
+    raise exception 'bad_request:Phone number is required';
+  end if;
+  if btrim(coalesce(p_contact_name, '')) = ''
+     or btrim(coalesce(p_contact_phone, '')) = ''
+     or btrim(coalesce(p_contact_email, '')) = '' then
+    raise exception 'bad_request:Contact name, phone and email are required';
+  end if;
+  if exists (select 1 from public.clients where lower(name) = lower(btrim(p_name))) then
     raise exception 'bad_request:Enter a unique organization name';
   end if;
   select coalesce(max(slot), -1) + 1 into v_slot from public.clients;
-  insert into public.clients (slot, name, contact, active, status)
-    values (v_slot, p_name, nullif(p_contact, ''), false, 'pending');
+  insert into public.clients (
+    slot, name, contact, first_name, last_name, gender, company_address, phone,
+    contact_name, contact_phone, contact_email, registration_email, active, status
+  )
+    values (
+      v_slot, btrim(p_name), nullif(btrim(p_contact_name), ''),
+      nullif(btrim(p_first_name), ''), nullif(btrim(p_last_name), ''),
+      p_gender, nullif(btrim(p_company_address), ''), nullif(btrim(p_phone), ''),
+      nullif(btrim(p_contact_name), ''), nullif(btrim(p_contact_phone), ''),
+      nullif(btrim(p_contact_email), ''), nullif(btrim(p_contact_email), ''),
+      false, 'pending'
+    );
   return jsonb_build_object('ok', true, 'slot', v_slot);
 end;
 $$;
@@ -973,6 +1013,33 @@ alter table public.clients add column if not exists approved_by uuid;
 
 alter table public.orders add column if not exists organization_id uuid;
 
+-- 5b.1) Full client-organization registration details.
+alter table public.clients add column if not exists first_name text;
+alter table public.clients add column if not exists last_name text;
+alter table public.clients add column if not exists gender text;
+alter table public.clients add column if not exists company_address text;
+alter table public.clients add column if not exists phone text;
+alter table public.clients add column if not exists contact_name text;
+alter table public.clients add column if not exists contact_phone text;
+alter table public.clients add column if not exists contact_email text;
+
+-- 5b.2) Staff identity, tax and mailing details.
+alter table public.profiles add column if not exists first_name text;
+alter table public.profiles add column if not exists last_name text;
+alter table public.profiles add column if not exists middle_initial text;
+alter table public.profiles add column if not exists staff_kind text not null default 'individual';
+alter table public.profiles add column if not exists company_name text;
+alter table public.profiles add column if not exists ssn text;
+alter table public.profiles add column if not exists tin text;
+alter table public.profiles add column if not exists address_1 text;
+alter table public.profiles add column if not exists address_2 text;
+alter table public.profiles add column if not exists city text;
+alter table public.profiles add column if not exists state text;
+alter table public.profiles add column if not exists zip text;
+
+update public.clients set contact_name = contact
+  where contact_name is null and contact is not null;
+
 -- Backfill rows created before this section existed.
 update public.profiles
   set account_type = 'client'
@@ -991,6 +1058,14 @@ update public.orders o
     and c.slot = o.account_slot;
 
 do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'clients_gender_check') then
+    alter table public.clients add constraint clients_gender_check
+      check (gender is null or gender in ('male','female','undisclosed'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'profiles_staff_kind_check') then
+    alter table public.profiles add constraint profiles_staff_kind_check
+      check (staff_kind in ('individual','company'));
+  end if;
   if not exists (select 1 from pg_constraint where conname = 'profiles_account_type_check') then
     alter table public.profiles add constraint profiles_account_type_check
       check (account_type in ('staff','client'));
@@ -1226,33 +1301,72 @@ create policy "events scoped read" on public.order_events for select to authenti
   );
 
 -- 5f) Registration + approval workflow.
+drop function if exists public.register_organization(text, text, text, text);
 create or replace function public.register_organization(
-  p_name text, p_contact text, p_email text, p_note text default ''
+  p_name text,
+  p_first_name text default '',
+  p_last_name text default '',
+  p_gender text default '',
+  p_company_address text default '',
+  p_phone text default '',
+  p_contact_name text default '',
+  p_contact_phone text default '',
+  p_contact_email text default '',
+  p_email text default '',
+  p_note text default ''
 )
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   v_slot integer;
   v_id uuid;
+  v_registration_email text;
 begin
   if length(btrim(coalesce(p_name, ''))) < 2 then
     raise exception 'bad_request:Organization name is required';
   end if;
+  if btrim(coalesce(p_first_name, '')) = '' or btrim(coalesce(p_last_name, '')) = '' then
+    raise exception 'bad_request:First and last name are required';
+  end if;
+  if p_gender not in ('male','female','undisclosed') then
+    raise exception 'bad_request:Select a gender option';
+  end if;
+  if btrim(coalesce(p_company_address, '')) = '' then
+    raise exception 'bad_request:Company address is required';
+  end if;
+  if btrim(coalesce(p_phone, '')) = '' then
+    raise exception 'bad_request:Phone number is required';
+  end if;
+  if btrim(coalesce(p_contact_name, '')) = ''
+     or btrim(coalesce(p_contact_phone, '')) = ''
+     or btrim(coalesce(p_contact_email, '')) = '' then
+    raise exception 'bad_request:Contact name, phone and email are required';
+  end if;
   if exists (select 1 from public.clients where lower(name) = lower(btrim(p_name))) then
     raise exception 'bad_request:That organization already has an account or pending request';
   end if;
+  v_registration_email := coalesce(
+    nullif(btrim(coalesce(p_email, '')), ''),
+    nullif(btrim(coalesce(p_contact_email, '')), '')
+  );
   select coalesce(max(slot), -1) + 1 into v_slot from public.clients;
-  insert into public.clients
-    (slot, name, contact, active, status, registration_email, registration_note)
+  insert into public.clients (
+    slot, name, contact, first_name, last_name, gender, company_address, phone,
+    contact_name, contact_phone, contact_email, active, status,
+    registration_email, registration_note
+  )
     values (
-      v_slot, btrim(p_name), nullif(btrim(coalesce(p_contact, '')), ''),
-      false, 'pending', nullif(btrim(coalesce(p_email, '')), ''),
-      nullif(btrim(coalesce(p_note, '')), '')
+      v_slot, btrim(p_name), nullif(btrim(p_contact_name), ''),
+      nullif(btrim(p_first_name), ''), nullif(btrim(p_last_name), ''),
+      p_gender, nullif(btrim(p_company_address), ''), nullif(btrim(p_phone), ''),
+      nullif(btrim(p_contact_name), ''), nullif(btrim(p_contact_phone), ''),
+      nullif(btrim(p_contact_email), ''), false, 'pending',
+      v_registration_email, nullif(btrim(coalesce(p_note, '')), '')
     )
     returning id into v_id;
   return jsonb_build_object('ok', true, 'organization_id', v_id, 'status', 'pending');
 end;
 $$;
-grant execute on function public.register_organization(text, text, text, text) to anon, authenticated;
+grant execute on function public.register_organization(text, text, text, text, text, text, text, text, text, text, text) to anon, authenticated;
 
 create or replace function public.review_organization(p_organization_id uuid, p_approve boolean)
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -1273,11 +1387,27 @@ $$;
 -- 5g) Staff account lifecycle. Auth users are created in Supabase Auth; an
 -- administrator then provisions the profile and its staff role here.
 drop function if exists public.upsert_staff_profile(uuid, text, text);
+drop function if exists public.upsert_staff_profile(uuid, text, text, integer);
 create or replace function public.upsert_staff_profile(
-  p_user_id uuid, p_role text, p_display_name text default '', p_driver_idx integer default null
+  p_user_id uuid,
+  p_role text,
+  p_display_name text default '',
+  p_driver_idx integer default null,
+  p_first_name text default '',
+  p_last_name text default '',
+  p_middle_initial text default '',
+  p_staff_kind text default 'individual',
+  p_company_name text default '',
+  p_ssn text default '',
+  p_tin text default '',
+  p_address_1 text default '',
+  p_address_2 text default '',
+  p_city text default '',
+  p_state text default '',
+  p_zip text default ''
 )
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare v_email text;
+declare v_email text; v_exists boolean;
 begin
   if not public.has_permission('manage-staff') then raise exception 'forbidden'; end if;
   if p_role not in ('Admin', 'Manager', 'Dispatcher', 'Driver') then
@@ -1287,13 +1417,46 @@ begin
      and not exists (select 1 from public.drivers where slot = p_driver_idx) then
     raise exception 'bad_request:Unknown driver slot';
   end if;
+  if p_staff_kind not in ('individual', 'company') then
+    raise exception 'bad_request:Invalid staff type';
+  end if;
+  select exists(select 1 from public.profiles where id = p_user_id) into v_exists;
+  if not v_exists then
+    if btrim(coalesce(p_first_name, '')) = '' or btrim(coalesce(p_last_name, '')) = '' then
+      raise exception 'bad_request:First and last name are required';
+    end if;
+    if p_staff_kind = 'company' and btrim(coalesce(p_tin, '')) = '' then
+      raise exception 'bad_request:Company TIN is required';
+    end if;
+    if p_staff_kind = 'individual' and btrim(coalesce(p_ssn, '')) = '' then
+      raise exception 'bad_request:Social Security Number is required';
+    end if;
+    if btrim(coalesce(p_address_1, '')) = '' or btrim(coalesce(p_city, '')) = ''
+       or btrim(coalesce(p_state, '')) = '' or btrim(coalesce(p_zip, '')) = '' then
+      raise exception 'bad_request:Mailing address, city, state and ZIP are required';
+    end if;
+  end if;
   select email into v_email from auth.users where id = p_user_id;
   if v_email is null then raise exception 'not_found:Auth user not found'; end if;
   insert into public.profiles
-    (id, email, role, account_type, status, display_name, driver_idx, client_idx, organization_id)
+    (id, email, role, account_type, status, display_name, driver_idx, client_idx, organization_id,
+     first_name, last_name, middle_initial, staff_kind, company_name, ssn, tin,
+     address_1, address_2, city, state, zip)
     values (p_user_id, v_email, p_role::user_role, 'staff', 'active',
       nullif(btrim(coalesce(p_display_name, '')), ''),
-      case when p_role = 'Driver' then p_driver_idx else null end, null, null)
+      case when p_role = 'Driver' then p_driver_idx else null end, null, null,
+      nullif(btrim(coalesce(p_first_name, '')), ''),
+      nullif(btrim(coalesce(p_last_name, '')), ''),
+      nullif(btrim(coalesce(p_middle_initial, '')), ''),
+      p_staff_kind,
+      nullif(btrim(coalesce(p_company_name, '')), ''),
+      nullif(btrim(coalesce(p_ssn, '')), ''),
+      nullif(btrim(coalesce(p_tin, '')), ''),
+      nullif(btrim(coalesce(p_address_1, '')), ''),
+      nullif(btrim(coalesce(p_address_2, '')), ''),
+      nullif(btrim(coalesce(p_city, '')), ''),
+      nullif(btrim(coalesce(p_state, '')), ''),
+      nullif(btrim(coalesce(p_zip, '')), ''))
     on conflict (id) do update set
       role = excluded.role,
       account_type = 'staff',
@@ -1302,7 +1465,89 @@ begin
       driver_idx = case when excluded.role = 'Driver'
         then coalesce(p_driver_idx, profiles.driver_idx) else null end,
       client_idx = null,
-      organization_id = null;
+      organization_id = null,
+      first_name = coalesce(excluded.first_name, profiles.first_name),
+      last_name = coalesce(excluded.last_name, profiles.last_name),
+      middle_initial = coalesce(excluded.middle_initial, profiles.middle_initial),
+      staff_kind = coalesce(excluded.staff_kind, profiles.staff_kind),
+      company_name = coalesce(excluded.company_name, profiles.company_name),
+      ssn = coalesce(excluded.ssn, profiles.ssn),
+      tin = coalesce(excluded.tin, profiles.tin),
+      address_1 = coalesce(excluded.address_1, profiles.address_1),
+      address_2 = coalesce(excluded.address_2, profiles.address_2),
+      city = coalesce(excluded.city, profiles.city),
+      state = coalesce(excluded.state, profiles.state),
+      zip = coalesce(excluded.zip, profiles.zip);
+  return jsonb_build_object('ok', true);
+end;
+$$;
+
+create or replace function public.update_staff_profile(
+  p_user_id uuid,
+  p_role text,
+  p_display_name text default '',
+  p_driver_idx integer default null,
+  p_first_name text default '',
+  p_last_name text default '',
+  p_middle_initial text default '',
+  p_staff_kind text default 'individual',
+  p_company_name text default '',
+  p_ssn text default '',
+  p_tin text default '',
+  p_address_1 text default '',
+  p_address_2 text default '',
+  p_city text default '',
+  p_state text default '',
+  p_zip text default ''
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_permission('manage-staff') then raise exception 'forbidden'; end if;
+  if p_role not in ('Admin', 'Manager', 'Dispatcher', 'Driver') then
+    raise exception 'bad_request:Invalid staff role';
+  end if;
+  if p_role = 'Driver' and p_driver_idx is not null
+     and not exists (select 1 from public.drivers where slot = p_driver_idx) then
+    raise exception 'bad_request:Unknown driver slot';
+  end if;
+  if p_staff_kind not in ('individual', 'company') then
+    raise exception 'bad_request:Invalid staff type';
+  end if;
+  if btrim(coalesce(p_first_name, '')) = '' or btrim(coalesce(p_last_name, '')) = '' then
+    raise exception 'bad_request:First and last name are required';
+  end if;
+  if p_staff_kind = 'company' and btrim(coalesce(p_tin, '')) = '' then
+    raise exception 'bad_request:Company TIN is required';
+  end if;
+  if p_staff_kind = 'individual' and btrim(coalesce(p_ssn, '')) = '' then
+    raise exception 'bad_request:Social Security Number is required';
+  end if;
+  if btrim(coalesce(p_address_1, '')) = '' or btrim(coalesce(p_city, '')) = ''
+     or btrim(coalesce(p_state, '')) = '' or btrim(coalesce(p_zip, '')) = '' then
+    raise exception 'bad_request:Mailing address, city, state and ZIP are required';
+  end if;
+  update public.profiles set
+    role = p_role::user_role,
+    display_name = coalesce(nullif(btrim(coalesce(p_display_name, '')), ''), display_name),
+    driver_idx = case when p_role = 'Driver'
+      then coalesce(p_driver_idx, driver_idx) else null end,
+    account_type = 'staff',
+    client_idx = null,
+    organization_id = null,
+    first_name = nullif(btrim(coalesce(p_first_name, '')), ''),
+    last_name = nullif(btrim(coalesce(p_last_name, '')), ''),
+    middle_initial = nullif(btrim(coalesce(p_middle_initial, '')), ''),
+    staff_kind = p_staff_kind,
+    company_name = nullif(btrim(coalesce(p_company_name, '')), ''),
+    ssn = nullif(btrim(coalesce(p_ssn, '')), ''),
+    tin = nullif(btrim(coalesce(p_tin, '')), ''),
+    address_1 = nullif(btrim(coalesce(p_address_1, '')), ''),
+    address_2 = nullif(btrim(coalesce(p_address_2, '')), ''),
+    city = nullif(btrim(coalesce(p_city, '')), ''),
+    state = nullif(btrim(coalesce(p_state, '')), ''),
+    zip = nullif(btrim(coalesce(p_zip, '')), '')
+  where id = p_user_id and account_type = 'staff';
+  if not found then raise exception 'not_found:Staff account not found'; end if;
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -1354,7 +1599,19 @@ returns jsonb language sql stable security definer set search_path = public as $
     'account_type', p.account_type,
     'status', p.status,
     'organization_id', p.organization_id,
-    'display_name', p.display_name
+    'display_name', p.display_name,
+    'first_name', p.first_name,
+    'last_name', p.last_name,
+    'middle_initial', p.middle_initial,
+    'staff_kind', p.staff_kind,
+    'company_name', p.company_name,
+    'ssn', p.ssn,
+    'tin', p.tin,
+    'address_1', p.address_1,
+    'address_2', p.address_2,
+    'city', p.city,
+    'state', p.state,
+    'zip', p.zip
   ) order by p.email), '[]'::jsonb)
   from public.profiles p
   where public.has_permission('manage-staff')

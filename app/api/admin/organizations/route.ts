@@ -11,7 +11,7 @@ export async function POST(req: Request) {
     }
     const { data: org, error: findError } = await sb
       .from("clients")
-      .select("id,name,registration_email")
+      .select("id,name,registration_email,contact_email")
       .eq("slot", slot)
       .maybeSingle();
     if (findError) return rpcErrorResponse(findError);
@@ -24,9 +24,11 @@ export async function POST(req: Request) {
     });
     if (error) return rpcErrorResponse(error);
 
-    if (approve && org.registration_email) {
+    const approvalRecipient =
+      (org.registration_email as string | null) || (org.contact_email as string | null);
+    if (approve && approvalRecipient) {
       await sendOrganizationApproved({
-        to: org.registration_email,
+        to: approvalRecipient,
         organizationName: org.name,
       });
     }

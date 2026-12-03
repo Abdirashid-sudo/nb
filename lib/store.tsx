@@ -16,6 +16,7 @@ import { supabaseBrowser, isSupabaseConfigured } from "./supabase";
 import { isDemoMode } from "./supabase-config";
 import { reason } from "./dispatch";
 import { calculate } from "./pricing";
+import type { ClientDetails, StaffDetails } from "./account-fields";
 
 /** Server mode = Supabase configured and demo bypass off. All business reads
  *  and writes go through scoped API routes; the browser never holds data the
@@ -46,6 +47,20 @@ export interface InviteResult {
   ok: boolean;
   emailSent: boolean;
 }
+
+export type AddStaffInput = StaffDetails & {
+  email: string;
+  role: Role;
+  displayName?: string;
+  driverIdx?: number | null;
+};
+
+export type UpdateStaffInput = StaffDetails & {
+  userId: string;
+  role: Role;
+  displayName?: string;
+  driverIdx?: number | null;
+};
 
 function loadPrefs(): Prefs {
   try {
@@ -250,10 +265,11 @@ interface Store {
   saveReadiness: (i: number, patch: ReadinessPatch) => Promise<boolean>;
   setClientActive: (i: number, active: boolean) => Promise<boolean>;
   saveTerms: (clientIdx: number, service: string, terms: RateTerms) => Promise<boolean>;
-  addClient: (name: string, contact: string) => Promise<boolean>;
+  addClient: (input: ClientDetails) => Promise<boolean>;
   reviewOrganization: (index: number, approve: boolean) => Promise<boolean>;
   setProfileStatus: (userId: string, status: AccountStatus) => Promise<boolean>;
-  addStaffMember: (input: { email: string; role: Role; displayName?: string; driverIdx?: number | null }) => Promise<InviteResult>;
+  addStaffMember: (input: AddStaffInput) => Promise<InviteResult>;
+  updateStaffMember: (input: UpdateStaffInput) => Promise<boolean>;
   inviteClientUser: (input: { email: string; organizationId: string; role: Role; displayName?: string }) => Promise<InviteResult>;
   manageOrgUser: (userId: string, role: Role, status: AccountStatus) => Promise<boolean>;
   setFinancial: (v: boolean) => Promise<boolean>;
@@ -798,15 +814,15 @@ export function StoreProvider({
   );
 
   const addClient = useCallback(
-    async (name: string, contact: string): Promise<boolean> => {
-      const org = name.trim();
+    async (input: ClientDetails): Promise<boolean> => {
+      const org = input.name.trim();
       if (!org) {
         setNotice("Enter an organization name.");
         pushToast("Enter an organization name.", "error");
         return false;
       }
       if (SERVER_MODE) {
-        const ok = await call("/api/contracts/add-client", { name: org, contact });
+        const ok = await call("/api/contracts/add-client", { ...input, name: org, contact: input.contactName });
         if (ok) pushToast("Organization created and pending review.", "success");
         return ok;
       }
@@ -816,7 +832,21 @@ export function StoreProvider({
           ok = false;
           return;
         }
-        db.clients.push({ name: org, contact, active: false, status: "pending", rates: {} });
+        db.clients.push({
+          name: org,
+          contact: input.contactName,
+          firstName: input.firstName,
+          lastName: input.lastName,
+          gender: input.gender,
+          companyAddress: input.companyAddress,
+          phone: input.phone,
+          contactName: input.contactName,
+          contactPhone: input.contactPhone,
+          contactEmail: input.contactEmail,
+          active: false,
+          status: "pending",
+          rates: {},
+        });
       });
       if (!ok) {
         setNotice("Enter a unique organization name.");
@@ -860,12 +890,34 @@ export function StoreProvider({
   );
 
   const addStaffMember = useCallback(
-    async (input: { email: string; role: Role; displayName?: string; driverIdx?: number | null }): Promise<InviteResult> => {
+    async (input: AddStaffInput): Promise<InviteResult> => {
       if (!SERVER_MODE) {
-        const message = "Staff invitations aren't available yet. Ask your administrator to finish workspace setup.";
-        setNotice(message);
-        pushToast(message, "error");
-        return { ok: false, emailSent: false };
+        mutateLocal((db) => {
+          db.staff = db.staff ?? [];
+          db.staff.push({
+            id: `demo-staff-${Date.now()}`,
+            email: input.email,
+            role: input.role,
+            accountType: "staff",
+            status: "active",
+            organizationId: null,
+            displayName: input.displayName || `${input.firstName} ${input.lastName}`.trim() || input.email,
+            firstName: input.firstName,
+            lastName: input.lastName,
+            middleInitial: input.middleInitial,
+            staffKind: input.staffKind,
+            companyName: input.companyName,
+            ssn: input.ssn,
+            tin: input.tin,
+            address1: input.address1,
+            address2: input.address2,
+            city: input.city,
+            state: input.state,
+            zip: input.zip,
+          });
+        });
+        pushToast("Staff account created.", "success");
+        return { ok: true, emailSent: false };
       }
       setBusy((count) => count + 1);
       try {
@@ -900,6 +952,54 @@ export function StoreProvider({
       }
     },
     [pushToast, refresh]
+  );
+
+  const updateStaffMember = useCallback(
+    async (input: UpdateStaffInput): Promise<boolean> => {
+      if (!SERVER_MODE) {
+        mutateLocal((db) => {
+          const member = db.staff?.find((m) => m.id === input.userId);
+          if (!member) return;
+          member.role = input.role;
+          member.displayName = input.displayName || `${input.firstName} ${input.lastName}`.trim() || member.displayName;
+          member.firstName = input.firstName;
+          member.lastName = input.lastName;
+          member.middleInitial = input.middleInitial;
+          member.staffKind = input.staffKind;
+          member.companyName = input.companyName;
+          member.ssn = input.ssn;
+          member.tin = input.tin;
+          member.address1 = input.address1;
+          member.address2 = input.address2;
+          member.city = input.city;
+          member.state = input.state;
+          member.zip = input.zip;
+        });
+        pushToast("Staff information updated.", "success");
+        return true;
+      }
+      const ok = await call("/api/admin/staff/update", {
+        userId: input.userId,
+        role: input.role,
+        displayName: input.displayName,
+        driverIdx: input.driverIdx,
+        staffKind: input.staffKind,
+        companyName: input.companyName,
+        firstName: input.firstName,
+        lastName: input.lastName,
+        middleInitial: input.middleInitial,
+        ssn: input.ssn,
+        tin: input.tin,
+        address1: input.address1,
+        address2: input.address2,
+        city: input.city,
+        state: input.state,
+        zip: input.zip,
+      });
+      if (ok) pushToast("Staff information updated.", "success");
+      return ok;
+    },
+    [call, mutateLocal, pushToast]
   );
 
   const inviteClientUser = useCallback(
@@ -1166,6 +1266,7 @@ export function StoreProvider({
       reviewOrganization,
       setProfileStatus,
       addStaffMember,
+      updateStaffMember,
       inviteClientUser,
       manageOrgUser,
       setFinancial,
@@ -1182,7 +1283,7 @@ export function StoreProvider({
       activeOrder, ready, notice, dismissNotice, busy, toasts, pushToast, dismissToast, refresh, assignDriver, sendInstruction,
       ackInstruction, resolveCase, reviewProof, confirmPickup, captureProof,
       requestAssistance, deleteOrder, updateOrder, submitRequest, quickOrder, setDriverOnline, saveReadiness,
-      setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, addStaffMember, inviteClientUser, manageOrgUser, setFinancial, setReminderInterval,
+      setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, addStaffMember, updateStaffMember, inviteClientUser, manageOrgUser, setFinancial, setReminderInterval,
       sendTeamMessage, markTeamRead, setTeamFilter, toggleSavedBenefit,
       saveReviewNote, resetDemo,
     ]

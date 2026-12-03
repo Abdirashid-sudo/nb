@@ -102,6 +102,14 @@ export interface Client {
   slot?: number;
   name: string;
   contact?: string;
+  firstName?: string;
+  lastName?: string;
+  gender?: string;
+  companyAddress?: string;
+  phone?: string;
+  contactName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
   active: boolean;
   status?: AccountStatus;
   registrationEmail?: string;
@@ -152,6 +160,18 @@ export interface StaffMember {
   status: AccountStatus;
   organizationId: string | null;
   displayName: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  middleInitial?: string | null;
+  staffKind?: "individual" | "company" | null;
+  companyName?: string | null;
+  ssn?: string | null;
+  tin?: string | null;
+  address1?: string | null;
+  address2?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
 }
 
 export interface OrgUser {
