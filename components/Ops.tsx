@@ -2,10 +2,13 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { can } from "@/lib/auth";
-import type { AccountStatus, Role } from "@/lib/types";
+import type { AccountStatus, Role, StaffMember } from "@/lib/types";
 import { DEALS, STAFF, TESTS, WINTER_EXAMPLE, money, sum } from "@/lib/seed";
 import { Avatar, Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
 import { ReadinessEditor } from "./Driver";
+import { StaffDetailsFields } from "./AccountFields";
+import { Modal } from "./AdminDialogs";
+import { EMPTY_STAFF_DETAILS, normalizeStaffDetails, staffDetailsError, type StaffDetails } from "@/lib/account-fields";
 
 export function Financials() {
   const { db, role, driverIdx, serverMode } = useStore();
@@ -57,9 +60,10 @@ export function Financials() {
 export function Administration({ onAddClient }: { onAddClient?: () => void } = {}) {
   const {
     db, role, setDriverOnline, setFinancial, setReminderInterval,
-    reviewOrganization, setProfileStatus, addStaffMember, inviteClientUser,
+    reviewOrganization, setProfileStatus, addStaffMember, updateStaffMember, inviteClientUser,
   } = useStore();
   const [editing, setEditing] = useState<number | null>(null);
+  const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
   if (!can(role, "admin"))
     return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Fleet administration is restricted to Manager and Admin.</p></Card>;
 
@@ -176,8 +180,15 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-bold">{c.name}</div>
                       <div className="truncate text-[12.5px] text-muted">
-                        {c.contact || c.registrationEmail || "No contact on file"}
+                        {c.contactName || c.contact || c.registrationEmail || "No contact on file"}
+                        {c.contactPhone ? ` · ${c.contactPhone}` : ""}
                       </div>
+                      {(c.contactEmail || c.registrationEmail) && (
+                        <div className="truncate text-[12px] text-muted">{c.contactEmail || c.registrationEmail}</div>
+                      )}
+                      {c.companyAddress && (
+                        <div className="truncate text-[12px] text-muted">{c.companyAddress}</div>
+                      )}
                       {c.registrationNote && (
                         <div className="truncate text-[12px] text-muted">{c.registrationNote}</div>
                       )}
@@ -226,9 +237,30 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                     email={m.email}
                     onChange={(status) => { void setProfileStatus(m.id, status); }}
                   />
+                  <button className="btn btn-sm" onClick={() => setEditingStaff(m)}>
+                    Edit
+                  </button>
                   <button
                     className="btn btn-sm"
-                    onClick={() => { void addStaffMember({ email: m.email, role: m.role, displayName: m.displayName ?? undefined }); }}
+                    onClick={() => {
+                      void addStaffMember({
+                        email: m.email,
+                        role: m.role,
+                        displayName: m.displayName ?? undefined,
+                        staffKind: m.staffKind ?? "individual",
+                        companyName: m.companyName ?? "",
+                        firstName: m.firstName ?? "",
+                        lastName: m.lastName ?? "",
+                        middleInitial: m.middleInitial ?? "",
+                        ssn: m.ssn ?? "",
+                        tin: m.tin ?? "",
+                        address1: m.address1 ?? "",
+                        address2: m.address2 ?? "",
+                        city: m.city ?? "",
+                        state: m.state ?? "",
+                        zip: m.zip ?? "",
+                      });
+                    }}
                   >
                     Reinvite
                   </button>
@@ -239,6 +271,18 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
               )}
             </div>
           </Card>
+          {editingStaff && (
+            <Modal
+              title="Edit staff information"
+              sub={`${editingStaff.displayName || editingStaff.email} · ${editingStaff.email}`}
+              onClose={() => setEditingStaff(null)}
+            >
+              <StaffEditForm
+                member={editingStaff}
+                onDone={() => setEditingStaff(null)}
+              />
+            </Modal>
+          )}
           <Card>
             <SectionHeader
               eyebrow="Client organizations"
@@ -318,8 +362,11 @@ function StaffInviteForm() {
   const [displayName, setDisplayName] = useState("");
   const [role, setRole] = useState<Role>("Dispatcher");
   const [driverIdx, setDriverIdx] = useState("");
+  const [details, setDetails] = useState<StaffDetails>({ ...EMPTY_STAFF_DETAILS });
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState("");
+  const [err, setErr] = useState("");
+  const update = (patch: Partial<StaffDetails>) => setDetails((current) => ({ ...current, ...patch }));
 
   return (
     <Card>
@@ -333,12 +380,17 @@ function StaffInviteForm() {
         onSubmit={async (event) => {
           event.preventDefault();
           setSent("");
+          setErr("");
+          const normalized = normalizeStaffDetails(details);
+          const invalid = staffDetailsError(normalized);
+          if (invalid) { setErr(invalid); return; }
           setBusy(true);
           const result = await addStaffMember({
             email: email.trim(),
             role,
             displayName: displayName.trim(),
             driverIdx: role === "Driver" && driverIdx.trim() !== "" ? Number(driverIdx) : null,
+            ...normalized,
           });
           setBusy(false);
           if (result.ok) {
@@ -348,6 +400,7 @@ function StaffInviteForm() {
             setEmail("");
             setDisplayName("");
             setDriverIdx("");
+            setDetails({ ...EMPTY_STAFF_DETAILS });
           }
         }}
       >
@@ -367,6 +420,14 @@ function StaffInviteForm() {
             <input className="input tnum" type="number" min={0} value={driverIdx} onChange={(e) => setDriverIdx(e.target.value)} placeholder="e.g. 3" />
           </label>
         )}
+        <div className="grid gap-3 sm:col-span-2">
+          <StaffDetailsFields value={details} onChange={update} />
+        </div>
+        {err && (
+          <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700 ring-1 ring-red-600/20 sm:col-span-2">
+            {err}
+          </p>
+        )}
         {sent && (
           <p role="status" className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-800 ring-1 ring-emerald-600/20 sm:col-span-2">
             {sent}
@@ -380,6 +441,75 @@ function StaffInviteForm() {
         </p>
       </form>
     </Card>
+  );
+}
+
+function StaffEditForm({ member, onDone }: { member: StaffMember; onDone: () => void }) {
+  const { updateStaffMember } = useStore();
+  const [displayName, setDisplayName] = useState(member.displayName ?? "");
+  const [role, setRole] = useState<Role>(member.role);
+  const [driverIdx, setDriverIdx] = useState("");
+  const [details, setDetails] = useState<StaffDetails>({
+    staffKind: member.staffKind ?? "individual",
+    companyName: member.companyName ?? "",
+    firstName: member.firstName ?? "",
+    lastName: member.lastName ?? "",
+    middleInitial: member.middleInitial ?? "",
+    ssn: member.ssn ?? "",
+    tin: member.tin ?? "",
+    address1: member.address1 ?? "",
+    address2: member.address2 ?? "",
+    city: member.city ?? "",
+    state: member.state ?? "",
+    zip: member.zip ?? "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const update = (patch: Partial<StaffDetails>) => setDetails((current) => ({ ...current, ...patch }));
+
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setErr("");
+        const normalized = normalizeStaffDetails(details);
+        const invalid = staffDetailsError(normalized);
+        if (invalid) { setErr(invalid); return; }
+        setBusy(true);
+        const ok = await updateStaffMember({
+          userId: member.id,
+          role,
+          displayName: displayName.trim(),
+          driverIdx: role === "Driver" && driverIdx.trim() !== "" ? Number(driverIdx) : null,
+          ...normalized,
+        });
+        setBusy(false);
+        if (ok) onDone();
+      }}
+    >
+      <label className="grid gap-1.5 text-sm font-semibold">Work email
+        <input className="input" value={member.email} readOnly disabled />
+      </label>
+      <label className="grid gap-1.5 text-sm font-semibold">Display name
+        <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="e.g. Taylor Reed" />
+      </label>
+      <label className="grid gap-1.5 text-sm font-semibold">Role
+        <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          {STAFF_ROLE_OPTIONS.map((option) => <option key={option}>{option}</option>)}
+        </select>
+      </label>
+      {role === "Driver" && (
+        <label className="grid gap-1.5 text-sm font-semibold">Driver slot (optional)
+          <input className="input tnum" type="number" min={0} value={driverIdx} onChange={(e) => setDriverIdx(e.target.value)} placeholder="e.g. 3" />
+        </label>
+      )}
+      <StaffDetailsFields value={details} onChange={update} />
+      {err && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{err}</p>}
+      <button className="btn btn-primary btn-lg" type="submit" disabled={busy} aria-busy={busy}>
+        {busy ? "Saving…" : "Save staff information"}
+      </button>
+    </form>
   );
 }
 

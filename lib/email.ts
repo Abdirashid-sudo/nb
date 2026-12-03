@@ -4,10 +4,20 @@ const apiKey = process.env.RESEND_API_KEY ?? "";
 const from = process.env.RESEND_FROM_EMAIL ?? "NB Courier <onboarding@resend.dev>";
 const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
-const adminRecipients = (process.env.ADMIN_NOTIFICATION_EMAIL ?? "")
+function senderAddress(value: string): string {
+  const match = value.match(/<([^>]+)>/);
+  return (match ? match[1] : value).trim();
+}
+
+const configuredAdminRecipients = (process.env.ADMIN_NOTIFICATION_EMAIL ?? "")
   .split(",")
   .map((value) => value.trim())
   .filter(Boolean);
+// Never silently drop new-registration alerts: fall back to the verified
+// sender mailbox when a dedicated admin distribution list is not configured.
+const adminRecipients = configuredAdminRecipients.length
+  ? configuredAdminRecipients
+  : [senderAddress(from)].filter(Boolean);
 
 let client: Resend | null = null;
 
@@ -125,8 +135,11 @@ export async function sendAdminNewRegistration(input: {
   note?: string;
 }): Promise<SendResult> {
   if (adminRecipients.length === 0) {
-    console.info("[email] skipped admin notification (ADMIN_NOTIFICATION_EMAIL not set)");
+    console.warn("[email] skipped admin notification (no admin or sender address configured)");
     return { ok: false, skipped: true };
+  }
+  if (configuredAdminRecipients.length === 0) {
+    console.info("[email] ADMIN_NOTIFICATION_EMAIL not set; using the sender mailbox for admin alerts");
   }
   const details = [
     `Organization: ${input.organizationName}`,

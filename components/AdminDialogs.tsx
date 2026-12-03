@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { CATALOG, STANDARD_RATE } from "@/lib/seed";
+import { ClientDetailsFields } from "./AccountFields";
+import { clientDetailsError, EMPTY_CLIENT_DETAILS, normalizeClientDetails, type ClientDetails } from "@/lib/account-fields";
 import { useDialogBehavior } from "./ui";
 
 export function Modal({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: React.ReactNode }) {
@@ -25,29 +27,27 @@ export function Modal({ title, sub, onClose, children }: { title: string; sub?: 
 
 export function RegisterClient({ onDone }: { onDone: () => void }) {
   const { addClient } = useStore();
-  const [org, setOrg] = useState("");
-  const [contact, setContact] = useState("");
+  const [form, setForm] = useState<ClientDetails>({ ...EMPTY_CLIENT_DETAILS });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const update = (patch: Partial<ClientDetails>) => setForm((current) => ({ ...current, ...patch }));
   return (
     <form
       className="grid gap-3"
       onSubmit={async (e) => {
         e.preventDefault();
         setErr("");
+        const details = normalizeClientDetails(form);
+        const invalid = clientDetailsError(details);
+        if (invalid) { setErr(invalid); return; }
         setBusy(true);
-        const ok = await addClient(org, contact);
+        const ok = await addClient(details);
         setBusy(false);
         if (!ok) { setErr("Enter a unique organization name"); return; }
         onDone();
       }}
     >
-      <label className="grid gap-1.5 text-sm font-semibold">Organization
-        <input className="input" value={org} onChange={(e) => setOrg(e.target.value)} required placeholder="e.g. Riverside Medical Labs" />
-      </label>
-      <label className="grid gap-1.5 text-sm font-semibold">Account contact
-        <input className="input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Ops manager name" />
-      </label>
+      <ClientDetailsFields value={form} onChange={update} />
       {err && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{err}</p>}
       <button className="btn btn-primary btn-lg" disabled={busy} aria-busy={busy}>{busy ? "Creating…" : "Create pending account"}</button>
     </form>

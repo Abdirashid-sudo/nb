@@ -4,6 +4,8 @@ import { useState } from "react";
 import { FleetMap } from "@/components/ui";
 import { WhyWorkWith } from "@/components/WhyWorkWith";
 import { Logo } from "@/components/Logo";
+import { ClientDetailsFields } from "@/components/AccountFields";
+import { clientDetailsError, EMPTY_CLIENT_DETAILS, normalizeClientDetails, type ClientDetails } from "@/lib/account-fields";
 
 const SERVICES = [
   ["🧪", "Laboratory Specimens", "Transportation of laboratory samples, diagnostic materials and testing supplies between collection and testing facilities."],
@@ -26,20 +28,31 @@ export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState({ email: "", name: "", contact: "", note: "Account Manager" });
+  const [form, setForm] = useState<ClientDetails & { email: string; note: string }>({
+    ...EMPTY_CLIENT_DETAILS,
+    email: "",
+    note: "Account Manager",
+  });
+
+  const updateForm = (patch: Partial<ClientDetails>) => setForm((current) => ({ ...current, ...patch }));
 
   const registerOrganization = async (event: React.FormEvent) => {
     event.preventDefault();
     setError("");
+    const details = normalizeClientDetails(form);
+    const invalid = clientDetailsError(details);
+    if (invalid) {
+      setError(invalid);
+      return;
+    }
     setSubmitting(true);
     try {
       const res = await fetch("/api/public/register-organization", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: form.name,
+          ...details,
           email: form.email,
-          contact: form.contact,
           note: `Primary role: ${form.note}`,
         }),
       });
@@ -68,6 +81,7 @@ export default function LandingPage() {
             <a href="#services" className="hover:text-ink">Services</a>
             <a href="#how" className="hover:text-ink">How it works</a>
             <a href="#coverage" className="hover:text-ink">Coverage</a>
+            <a href="#access" className="hover:text-ink">Client registration</a>
           </nav>
           <div className="ml-auto flex shrink-0 items-center gap-2 md:ml-0">
             <Link href="/login" className="btn btn-sm whitespace-nowrap sm:!min-h-[44px] sm:!px-4 sm:!text-sm">Sign in</Link>
@@ -92,7 +106,7 @@ export default function LandingPage() {
               <a href="#services" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Services</a>
               <a href="#how" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">How it works</a>
               <a href="#coverage" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Coverage</a>
-              <a href="#access" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Create a Client Account</a>
+              <a href="#access" onClick={() => setMenuOpen(false)} className="rounded-lg px-3 py-3 hover:bg-sand">Client registration</a>
             </nav>
             <div className="mt-2">
               <Link href="/login" className="btn btn-primary w-full">Sign in</Link>
@@ -317,14 +331,7 @@ export default function LandingPage() {
                   <label className="grid gap-1.5 text-sm font-semibold">Work email
                     <input className="input" type="email" required placeholder="you@facility.org" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
                   </label>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="grid gap-1.5 text-sm font-semibold">Organization
-                      <input className="input" required placeholder="e.g. Valley hospital" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />
-                    </label>
-                    <label className="grid gap-1.5 text-sm font-semibold">Primary contact
-                      <input className="input" placeholder="Account manager name" value={form.contact} onChange={(e) => setForm((f) => ({ ...f, contact: e.target.value }))} />
-                    </label>
-                  </div>
+                  <ClientDetailsFields value={form} onChange={updateForm} />
                   <label className="grid gap-1.5 text-sm font-semibold">Primary role
                     <select className="input" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}>
                       <option>Account Manager</option>
@@ -350,6 +357,7 @@ export default function LandingPage() {
             <Logo className="h-9 w-auto" />
           </Link>
           <span className="ml-auto flex gap-2">
+            <a href="#access" className="btn btn-sm">Client registration</a>
             <Link href="/login" className="btn btn-sm">Sign in</Link>
           </span>
         </div>
