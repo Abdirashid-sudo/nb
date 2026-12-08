@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { audit, rpcErrorResponse, withCaller } from "@/lib/server-state";
 
 const STATUSES = ["active", "pending", "suspended", "deactivated"];
 
 export async function POST(req: Request) {
-  return withCaller(req, async (sb, _ctx, body) => {
+  return withCaller(req, async (sb, ctx, body) => {
     const userId = String(body.userId ?? "");
     const status = String(body.status ?? "");
     if (!userId || !STATUSES.includes(status)) {
@@ -15,6 +15,12 @@ export async function POST(req: Request) {
       p_status: status,
     });
     if (error) return rpcErrorResponse(error);
+    await audit(sb, ctx, req, {
+      action: "user.status.changed",
+      entityType: "profile",
+      entityId: userId,
+      newValues: { status },
+    });
     return NextResponse.json({ ok: true });
   });
 }

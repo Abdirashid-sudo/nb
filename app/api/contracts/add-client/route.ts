@@ -15,6 +15,11 @@ export async function POST(req: Request) {
       contactName: String(body.contactName ?? body.contact ?? ""),
       contactPhone: String(body.contactPhone ?? ""),
       contactEmail: String(body.contactEmail ?? ""),
+      companyIdentifier: String(body.companyIdentifier ?? ""),
+      taxId: String(body.taxId ?? ""),
+      billingContactName: String(body.billingContactName ?? ""),
+      billingContactEmail: String(body.billingContactEmail ?? ""),
+      billingContactPhone: String(body.billingContactPhone ?? ""),
     });
     const invalid = clientDetailsError(details);
     if (invalid) {
@@ -30,6 +35,11 @@ export async function POST(req: Request) {
       p_contact_name: details.contactName,
       p_contact_phone: details.contactPhone,
       p_contact_email: details.contactEmail,
+      p_company_identifier: details.companyIdentifier ?? "",
+      p_tax_id: details.taxId ?? "",
+      p_billing_contact_name: details.billingContactName ?? "",
+      p_billing_contact_email: details.billingContactEmail ?? "",
+      p_billing_contact_phone: details.billingContactPhone ?? "",
     });
     if (error) return rpcErrorResponse(error);
 
@@ -38,6 +48,7 @@ export async function POST(req: Request) {
         to: details.contactEmail,
         organizationName: details.name,
         contact: details.contactName,
+        track: { sb, purpose: "registration_received", entityType: "client" },
       });
     }
 

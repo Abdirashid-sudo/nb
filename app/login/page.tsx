@@ -65,6 +65,33 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resetMsg, setResetMsg] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  const requestReset = async () => {
+    setErr("");
+    setResetMsg("");
+    const sb = supabaseBrowser();
+    if (!sb) {
+      setErr("Sign-in isn't available right now. Please contact your administrator.");
+      return;
+    }
+    if (!email.trim()) {
+      setErr("Enter your email address to reset your password.");
+      return;
+    }
+    setResetting(true);
+    const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/set-password`,
+    });
+    void fetch("/api/email/password-reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim() }),
+    }).catch(() => {});
+    setResetting(false);
+    setResetMsg(error ? error.message : "If an account exists, a password-reset link has been sent.");
+  };
 
   const signIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,6 +103,15 @@ function LoginForm() {
     }
     setBusy(true);
     const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+    void fetch("/api/audit/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: email.trim(),
+        result: error ? "failure" : "success",
+        reason: error?.message ?? "",
+      }),
+    }).catch(() => {});
     setBusy(false);
     if (error) {
       setErr(error.message);
@@ -138,8 +174,12 @@ function LoginForm() {
                 <input className="input" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
               </label>
               {err && <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-3 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{err}</p>}
+              {resetMsg && <p role="status" className="rounded-xl bg-emerald-50 px-3.5 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-600/20">{resetMsg}</p>}
               <button className="btn btn-primary btn-lg" disabled={busy} aria-busy={busy}>
                 {busy ? "Signing in…" : "Sign in →"}
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost justify-self-start !px-0 text-muted" onClick={requestReset} disabled={resetting}>
+                {resetting ? "Sending reset link…" : "Forgot password?"}
               </button>
             </form>
           )}

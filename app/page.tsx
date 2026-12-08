@@ -28,9 +28,8 @@ export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState<ClientDetails & { email: string; note: string }>({
+  const [form, setForm] = useState<ClientDetails & { note: string }>({
     ...EMPTY_CLIENT_DETAILS,
-    email: "",
     note: "Account Manager",
   });
 
@@ -52,7 +51,6 @@ export default function LandingPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...details,
-          email: form.email,
           note: `Primary role: ${form.note}`,
         }),
       });
@@ -328,9 +326,6 @@ export default function LandingPage() {
                 </div>
               ) : (
                 <form className="grid gap-3 rounded-2xl bg-sand p-4 sm:p-5" onSubmit={registerOrganization}>
-                  <label className="grid gap-1.5 text-sm font-semibold">Work email
-                    <input className="input" type="email" required placeholder="you@facility.org" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
-                  </label>
                   <ClientDetailsFields value={form} onChange={updateForm} />
                   <label className="grid gap-1.5 text-sm font-semibold">Primary role
                     <select className="input" value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}>

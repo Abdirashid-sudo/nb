@@ -50,14 +50,17 @@ describe("role taxonomy", () => {
     expect(ROLE_LABEL.Admin).toBe("Administrator");
   });
 
-  it("grants every permission to Admin only", () => {
+  it("grants staff administration to Admin only", () => {
     const adminPermissions = DEFAULT_ROLE_PERMISSIONS.Admin;
     expect(adminPermissions).toContain("manage-staff");
     expect(adminPermissions).toContain("approve-organizations");
+    expect(DEFAULT_ROLE_PERMISSIONS.Manager).toContain("approve-organizations");
     for (const role of ALL_ROLES) {
       if (role === "Admin") continue;
       expect(DEFAULT_ROLE_PERMISSIONS[role]).not.toContain("manage-staff");
-      expect(DEFAULT_ROLE_PERMISSIONS[role]).not.toContain("approve-organizations");
+      if (role !== "Manager") {
+        expect(DEFAULT_ROLE_PERMISSIONS[role]).not.toContain("approve-organizations");
+      }
     }
   });
 });
@@ -120,10 +123,10 @@ describe("permission checks", () => {
     }
   });
 
-  it("keeps Manager out of staff administration", () => {
+  it("lets Manager approve organizations but not administer staff", () => {
     expect(can("Manager", "admin")).toBe(true);
     expect(can("Manager", "contracts")).toBe(true);
-    expect(can("Manager", "approve-organizations")).toBe(false);
+    expect(can("Manager", "approve-organizations")).toBe(true);
     expect(can("Manager", "manage-staff")).toBe(false);
     expect(can("Manager", "financials", true)).toBe(true);
     expect(can("Manager", "financials", false)).toBe(false);

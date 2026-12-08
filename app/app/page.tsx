@@ -7,6 +7,8 @@ import { Cases, DispatchBoard, FleetView } from "@/components/Dispatch";
 import { Instructions, Ledger, MyRoute } from "@/components/Driver";
 import { ClientPortal, Contracts, NewRequestForm } from "@/components/Client";
 import { Administration, Benefits, Financials, ReviewChecklist, TeamMessages } from "@/components/Ops";
+import { Invoices } from "@/components/Invoices";
+import { AuditLog } from "@/components/Audit";
 import { OrderDialog, QuickOrderForm } from "@/components/OrderDialog";
 import { ManageContract, Modal, RegisterClient, TermsForm } from "@/components/AdminDialogs";
 import { GlobalBusy, Toasts } from "@/components/Feedback";
@@ -31,6 +33,8 @@ const TAB_ICONS: Record<string, string> = {
   "Team messages": "✉",
   "Driver benefits": "★",
   Financials: "$",
+  Invoices: "🧾",
+  "Audit log": "🗂",
   Administration: "⚙",
   "Customized Service Arrangements": "◈",
   "Review checklist": "✓",
@@ -122,6 +126,8 @@ export default function DashboardPage() {
       case "Instructions": return <Instructions />;
       case "My ledger": return <Ledger driver />;
       case "Financials": return <Financials />;
+      case "Invoices": return <Invoices />;
+      case "Audit log": return <AuditLog />;
       case "Administration": return <Administration onAddClient={() => setDialog({ k: "register" })} />;
       case "Customized Service Arrangements": return <Contracts onManage={(i) => setDialog({ k: "manage", i })} />;
       case "Team messages": return <TeamMessages />;

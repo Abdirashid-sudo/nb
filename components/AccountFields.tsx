@@ -19,20 +19,6 @@ export function ClientDetailsFields({
       <label className="grid gap-1.5 text-sm font-semibold">Company name
         <input className="input" required value={value.name} onChange={(e) => onChange({ name: e.target.value })} placeholder="e.g. Valley hospital" />
       </label>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1.5 text-sm font-semibold">First name
-          <input className="input" required value={value.firstName} onChange={(e) => onChange({ firstName: e.target.value })} placeholder="First name" />
-        </label>
-        <label className="grid gap-1.5 text-sm font-semibold">Last name
-          <input className="input" required value={value.lastName} onChange={(e) => onChange({ lastName: e.target.value })} placeholder="Last name" />
-        </label>
-      </div>
-      <label className="grid gap-1.5 text-sm font-semibold">Gender / sex
-        <select className="input" required value={value.gender} onChange={(e) => onChange({ gender: e.target.value })}>
-          <option value="" disabled>Select an option</option>
-          {GENDER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-      </label>
       <label className="grid gap-1.5 text-sm font-semibold">Company address
         <input className="input" required value={value.companyAddress} onChange={(e) => onChange({ companyAddress: e.target.value })} placeholder="Street, city, state, ZIP" />
       </label>
@@ -41,8 +27,17 @@ export function ClientDetailsFields({
       </label>
       <div className="grid gap-3 rounded-xl border border-ink/10 bg-white/60 p-3 sm:grid-cols-2">
         <div className="sm:col-span-2 text-[12px] font-bold uppercase tracking-wider text-muted">Contact person</div>
-        <label className="grid gap-1.5 text-sm font-semibold">Name
-          <input className="input" required value={value.contactName} onChange={(e) => onChange({ contactName: e.target.value })} placeholder="Ops manager name" />
+        <label className="grid gap-1.5 text-sm font-semibold">First name
+          <input className="input" required value={value.firstName} onChange={(e) => onChange({ firstName: e.target.value })} placeholder="First name" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Last name
+          <input className="input" required value={value.lastName} onChange={(e) => onChange({ lastName: e.target.value })} placeholder="Last name" />
+        </label>
+        <label className="grid gap-1.5 text-sm font-semibold">Gender / sex
+          <select className="input" required value={value.gender} onChange={(e) => onChange({ gender: e.target.value })}>
+            <option value="" disabled>Select an option</option>
+            {GENDER_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
         </label>
         <label className="grid gap-1.5 text-sm font-semibold">Phone number
           <input className="input" type="tel" required value={value.contactPhone} onChange={(e) => onChange({ contactPhone: e.target.value })} placeholder="(555) 555-5555" />
