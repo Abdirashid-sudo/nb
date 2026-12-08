@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useStore } from "@/lib/store";
+import { useStore, type WaitingInput } from "@/lib/store";
 import { isClientRole, type Order } from "@/lib/types";
 import { can } from "@/lib/auth";
 import { reason } from "@/lib/dispatch";
@@ -11,7 +11,7 @@ export function OrderDialog() {
   const {
     db, role, activeOrder, setActiveOrder, driverIdx, clientIndex, serverMode,
     assignDriver, sendInstruction, resolveCase, reviewProof,
-    confirmPickup, captureProof, requestAssistance, deleteOrder,
+    confirmPickup, captureProof, requestAssistance, deleteOrder, recordWaiting,
   } = useStore();
   const [note, setNote] = useState("");
   const [loc, setLoc] = useState("At approved stop");
@@ -100,6 +100,94 @@ export function OrderDialog() {
               <div className="flex gap-2"><dt className="w-24 shrink-0 font-semibold text-muted">Pricing</dt><dd className="text-muted">{o.breakdown}</dd></div>
             )}
           </dl>
+
+          {o.pricingSnapshot && (role === "Admin" || (role === "Manager" && db.financial)) && (
+            <details className="rounded-xl border border-ink/10 bg-sand/50 p-3 text-[12.5px]">
+              <summary className="cursor-pointer font-semibold">Pricing audit snapshot</summary>
+              <div className="mt-2 grid gap-1 text-muted">
+                <div>
+                  Contract {o.pricingSnapshot.contractNumber || "—"} · v{o.pricingSnapshot.version ?? "—"}
+                  {o.pricingRevision ? ` · revision ${o.pricingRevision}` : ""} · {o.pricingSnapshot.currency}
+                </div>
+                <div>
+                  Calculated {new Date(o.pricingSnapshot.calculatedAt).toLocaleString()} · {o.pricingSnapshot.rounding}
+                </div>
+                <div>Distance source: {o.pricingSnapshot.distanceSource}</div>
+                <div>Sequence: {o.pricingSnapshot.sequence.join(" → ")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {o.pricingSnapshot.lines.map((line) => (
+                    <span key={line.index} className="rounded-full bg-white px-2 py-0.5 ring-1 ring-ink/10">
+                      {line.dest} · {line.qty} × {line.billableMiles} mi = {money(line.value)}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-1 font-semibold text-ink">
+                  Base {money(o.pricingSnapshot.totals.base)} · Mileage {money(o.pricingSnapshot.totals.mileage)}
+                  {o.pricingSnapshot.totals.stops ? ` · Stops ${money(o.pricingSnapshot.totals.stops)}` : ""}
+                  {o.pricingSnapshot.totals.waiting ? ` · Waiting ${money(o.pricingSnapshot.totals.waiting)}` : ""}
+                  {o.pricingSnapshot.totals.minimumAdjustment ? ` · Minimum ${money(o.pricingSnapshot.totals.minimumAdjustment)}` : ""}
+                  {" "}= {money(o.pricingSnapshot.totals.total)}
+                </div>
+                <ol className="mt-1 list-decimal pl-4">
+                  {o.pricingSnapshot.steps.map((step, i) => <li key={i}>{step}</li>)}
+                </ol>
+                {o.pricingHistory && o.pricingHistory.length > 0 && (
+                  <div className="mt-2 border-t border-ink/10 pt-2">
+                    <div className="font-semibold text-ink">Earlier calculations</div>
+                    {o.pricingHistory.map((entry, i) => (
+                      <div key={i} className="mt-1">
+                        Revision {entry.revision} · {money(entry.snapshot.totals.total)} · {entry.reason}
+                        {entry.actor ? ` · ${entry.actor}` : ""}
+                        {entry.at ? ` · ${new Date(entry.at).toLocaleDateString()}` : ""}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </details>
+          )}
+
+          {(isDriver || isOps) && (
+            <section className="rounded-xl border border-ink/10 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold">Waiting time</h3>
+                {o.waitMinutes != null && (
+                  <span className="tnum text-[12.5px] font-semibold text-ink">
+                    {o.waitMinutes} min{o.waitingCharge !== undefined ? ` · ${money(o.waitingCharge)}` : ""}
+                  </span>
+                )}
+              </div>
+              {o.waitMinutes != null ? (
+                <div className="mt-1 grid gap-0.5 text-[12.5px] text-muted">
+                  {o.waitReason && <div>Reason: {o.waitReason}</div>}
+                  {o.waitStart && <div>Waiting {shortDateTime(o.waitStart)}{o.waitEnd ? ` → ${shortDateTime(o.waitEnd)}` : ""}</div>}
+                  {o.waitArrival && <div>Arrived {shortDateTime(o.waitArrival)}</div>}
+                  {o.waitRecordedBy && <div>Recorded by {o.waitRecordedBy}{o.waitRecordedAt ? ` · ${shortDateTime(o.waitRecordedAt)}` : ""}</div>}
+                  {o.waitingHistory && o.waitingHistory.length > 0 && (
+                    <details className="mt-1">
+                      <summary className="cursor-pointer font-semibold">Correction history</summary>
+                      {o.waitingHistory.map((entry, i) => (
+                        <div key={i} className="mt-0.5">
+                          {entry.waitMinutes} min · {entry.explanation}
+                          {entry.actor ? ` · ${entry.actor}` : ""}
+                          {entry.at ? ` · ${shortDateTime(entry.at)}` : ""}
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-1 text-[12.5px] text-muted">No waiting recorded yet.</p>
+              )}
+              {(isDriver || role === "Admin" || role === "Manager") && (
+                <WaitingForm
+                  order={o}
+                  isCorrection={o.waitMinutes != null}
+                  onSubmit={recordWaiting}
+                />
+              )}
+            </section>
+          )}
 
           {o.photo && <img alt="Pickup evidence" className="max-h-[200px] w-full rounded-xl border border-ink/10 object-cover" src={o.photo} />}
 
@@ -306,7 +394,7 @@ function OrderEditForm({ order, onDone }: { order: Order; onDone: () => void }) 
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-bold">Edit order details</h3>
-        <span className="text-[11.5px] text-muted">Pricing and assignment are unchanged</span>
+        <span className="text-[11.5px] text-muted">Quantity or stop changes reprice under the contract; assignment is unchanged</span>
       </div>
       <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
         <label className="grid gap-1.5 text-sm font-semibold">Origin
@@ -411,6 +499,109 @@ export function QuickOrderForm({ onDone }: { onDone: () => void }) {
         <input type="checkbox" className="h-5 w-5 accent-pine-800" checked={f.cool} onChange={(e) => set("cool", e.target.checked)} /> ❄ Requires coolant
       </label>
       <button className="btn btn-primary btn-lg">Create order</button>
+    </form>
+  );
+}
+
+function shortDateTime(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function toLocalInput(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const toIso = (value: string): string | undefined => {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
+
+function WaitingForm({
+  order,
+  isCorrection,
+  onSubmit,
+}: {
+  order: Order;
+  isCorrection: boolean;
+  onSubmit: (input: WaitingInput) => Promise<boolean>;
+}) {
+  const [arrival, setArrival] = useState(toLocalInput(order.waitArrival));
+  const [start, setStart] = useState(toLocalInput(order.waitStart));
+  const [end, setEnd] = useState(toLocalInput(order.waitEnd));
+  const [reason, setReason] = useState(order.waitReason ?? "");
+  const [explanation, setExplanation] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+
+  const minutes =
+    start && end
+      ? Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 60000))
+      : 0;
+
+  return (
+    <form
+      className="mt-2 grid gap-2 rounded-xl bg-sand/60 p-3"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setErr("");
+        if (!reason.trim()) {
+          setErr("Enter the reason for the delay.");
+          return;
+        }
+        if (isCorrection && !explanation.trim()) {
+          setErr("Explain the correction so the original values stay auditable.");
+          return;
+        }
+        setBusy(true);
+        const ok = await onSubmit({
+          orderId: order.id,
+          arrival: toIso(arrival),
+          waitStart: toIso(start),
+          waitEnd: toIso(end),
+          waitMinutes: minutes,
+          reason: reason.trim(),
+          explanation: explanation.trim() || undefined,
+        });
+        setBusy(false);
+        if (ok) setExplanation("");
+      }}
+    >
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="grid gap-1 text-[12px] font-semibold">Arrival
+          <input className="input !min-h-[38px] text-[13px]" type="datetime-local" value={arrival} onChange={(e) => setArrival(e.target.value)} />
+        </label>
+        <label className="grid gap-1 text-[12px] font-semibold">Waiting start
+          <input className="input !min-h-[38px] text-[13px]" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
+        </label>
+        <label className="grid gap-1 text-[12px] font-semibold">Waiting end
+          <input className="input !min-h-[38px] text-[13px]" type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="grid gap-1 text-[12px] font-semibold">Reason for delay
+          <input className="input !min-h-[38px] text-[13px]" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Dock unavailable, paperwork…" />
+        </label>
+        <label className="grid gap-1 text-[12px] font-semibold">Billable time
+          <input className="input !min-h-[38px] bg-white text-[13px]" value={`${minutes} min`} readOnly />
+        </label>
+      </div>
+      {isCorrection && (
+        <label className="grid gap-1 text-[12px] font-semibold">Correction explanation
+          <input className="input !min-h-[38px] text-[13px]" value={explanation} onChange={(e) => setExplanation(e.target.value)} placeholder="Why the recorded times changed" />
+        </label>
+      )}
+      {err && <p role="alert" className="text-[12px] font-semibold text-red-700">{err}</p>}
+      <button className="btn btn-sm" type="submit" disabled={busy} aria-busy={busy}>
+        {busy ? "Saving…" : isCorrection ? "Save correction" : "Record waiting"}
+      </button>
     </form>
   );
 }

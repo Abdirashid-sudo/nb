@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { audit, rpcErrorResponse, withCaller } from "@/lib/server-state";
 import { normalizeStaffDetails, staffDetailsError, type StaffDetails } from "@/lib/account-fields";
 
 const STAFF_ROLES = ["Admin", "Manager", "Dispatcher", "Driver"];
@@ -66,6 +66,12 @@ export async function POST(req: Request) {
       p_zip: details.zip,
     });
     if (error) return rpcErrorResponse(error);
+    await audit(sb, ctx, req, {
+      action: "staff.updated",
+      entityType: "profile",
+      entityId: userId,
+      newValues: { role, displayName },
+    });
     return NextResponse.json({ ok: true });
   });
 }

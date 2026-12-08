@@ -69,7 +69,7 @@ const OPS_PERMISSIONS: PermissionKey[] = [
  *  at runtime; this map keeps the UI responsive before the snapshot loads. */
 export const DEFAULT_ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
   Admin: [...Object.keys(PERMISSIONS) as PermissionKey[]],
-  Manager: [...OPS_PERMISSIONS, "financials", "admin", "contracts"],
+  Manager: [...OPS_PERMISSIONS, "financials", "admin", "contracts", "approve-organizations"],
   Dispatcher: [...OPS_PERMISSIONS],
   Driver: ["pickup", "deliver", "acknowledge"],
   "Account Manager": ["request-delivery", "compose", "manage-org-users", "view-org"],
@@ -100,8 +100,8 @@ export function allowedTabs(role: Role, financial: boolean): string[] {
     return ["My route", "Instructions", "My ledger", "Vehicle", "Team messages", "Driver benefits"];
   if (isClientRole(role)) return [];
   const tabs = ["Dispatch board", "Fleet", "Exceptions", "Team messages", "Driver benefits"];
-  if (role === "Admin" || (role === "Manager" && financial)) tabs.push("Financials");
-  if (role === "Admin" || role === "Manager") tabs.push("Administration", "Customized Service Arrangements");
+  if (role === "Admin" || (role === "Manager" && financial)) tabs.push("Financials", "Invoices");
+  if (role === "Admin" || role === "Manager") tabs.push("Administration", "Customized Service Arrangements", "Audit log");
   tabs.push("Review checklist");
   return tabs;
 }

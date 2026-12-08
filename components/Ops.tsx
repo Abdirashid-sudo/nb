@@ -2,13 +2,22 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { can } from "@/lib/auth";
-import type { AccountStatus, Role, StaffMember } from "@/lib/types";
+import type { AccountStatus, Client, ClientEventAction, Role, StaffMember } from "@/lib/types";
 import { DEALS, STAFF, TESTS, WINTER_EXAMPLE, money, sum } from "@/lib/seed";
 import { Avatar, Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
 import { ReadinessEditor } from "./Driver";
-import { StaffDetailsFields } from "./AccountFields";
+import { ClientDetailsFields, StaffDetailsFields } from "./AccountFields";
 import { Modal } from "./AdminDialogs";
-import { EMPTY_STAFF_DETAILS, normalizeStaffDetails, staffDetailsError, type StaffDetails } from "@/lib/account-fields";
+import {
+  EMPTY_CLIENT_DETAILS,
+  EMPTY_STAFF_DETAILS,
+  clientDetailsError,
+  normalizeClientDetails,
+  normalizeStaffDetails,
+  staffDetailsError,
+  type ClientDetails,
+  type StaffDetails,
+} from "@/lib/account-fields";
 
 export function Financials() {
   const { db, role, driverIdx, serverMode } = useStore();
@@ -60,10 +69,22 @@ export function Financials() {
 export function Administration({ onAddClient }: { onAddClient?: () => void } = {}) {
   const {
     db, role, setDriverOnline, setFinancial, setReminderInterval,
-    reviewOrganization, setProfileStatus, addStaffMember, updateStaffMember, inviteClientUser,
+    setClientStatus, updateClientDetails, setProfileStatus,
+    addStaffMember, updateStaffMember, inviteClientUser, updateClientUser,
   } = useStore();
   const [editing, setEditing] = useState<number | null>(null);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
+  const [editingClient, setEditingClient] = useState<number | null>(null);
+  const [editingClientUser, setEditingClientUser] = useState<StaffMember | null>(null);
+  const [managingOrg, setManagingOrg] = useState<number | null>(null);
+  const [statusDialog, setStatusDialog] = useState<{
+    index: number;
+    status: AccountStatus;
+    title: string;
+    sub: string;
+    confirm: string;
+    requireReason: boolean;
+  } | null>(null);
   if (!can(role, "admin"))
     return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Fleet administration is restricted to Manager and Admin.</p></Card>;
 
@@ -80,8 +101,14 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
         organizationId: u.organizationId ?? null,
         displayName: u.displayName,
       }));
-  const pendingOrgs = db.clients.filter((c) => (c.status ?? (c.active ? "active" : "pending")) === "pending");
-  const activeOrgs = db.clients.filter((c) => (c.status ?? (c.active ? "active" : "pending")) === "active");
+  const clientStatusOf = (c: (typeof db.clients)[number]) =>
+    c.status ?? (c.active ? "active" : "pending");
+  const orgRows = db.clients.map((c, i) => ({ c, i }));
+  const pendingOrgRows = orgRows.filter(({ c }) => clientStatusOf(c) === "pending");
+  const suspendedOrgRows = orgRows.filter(({ c }) => clientStatusOf(c) === "suspended");
+  const deactivatedOrgRows = orgRows.filter(({ c }) => clientStatusOf(c) === "deactivated");
+  const pendingOrgs = db.clients.filter((c) => clientStatusOf(c) === "pending");
+  const activeOrgs = db.clients.filter((c) => clientStatusOf(c) === "active");
   const suspendedCount = [...staffMembers, ...clientUsers].filter((m) => m.status !== "active").length;
 
   return (
@@ -160,64 +187,154 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
           </p>
         </Card>
       )}
-      {role === "Admin" && (
+      {(role === "Admin" || can(role, "approve-organizations")) && (
         <>
-          <StaffInviteForm />
-          <ClientUserInviteForm organizations={activeOrgs} />
+          {role === "Admin" && <StaffInviteForm />}
+          {role === "Admin" && <ClientUserInviteForm organizations={activeOrgs} />}
           <Card>
             <SectionHeader
               eyebrow="Client organizations"
               title="Registration approvals"
-              sub="Approve a pending organization before its users can access the workspace."
+              sub="Approve, reject, suspend or reactivate an organization. Every decision records who acted and why."
               action={onAddClient ? <button className="btn btn-sm" onClick={onAddClient}>+ Add organization</button> : undefined}
             />
+
             <div className="mt-3 grid gap-2.5">
-              {db.clients
-                .map((c, i) => ({ c, i }))
-                .filter(({ c }) => (c.status ?? (c.active ? "active" : "pending")) === "pending")
-                .map(({ c, i }) => (
-                  <div key={c.id ?? c.name} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-sm">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-bold">{c.name}</div>
-                      <div className="truncate text-[12.5px] text-muted">
-                        {c.contactName || c.contact || c.registrationEmail || "No contact on file"}
-                        {c.contactPhone ? ` · ${c.contactPhone}` : ""}
-                      </div>
-                      {(c.contactEmail || c.registrationEmail) && (
-                        <div className="truncate text-[12px] text-muted">{c.contactEmail || c.registrationEmail}</div>
-                      )}
-                      {c.companyAddress && (
-                        <div className="truncate text-[12px] text-muted">{c.companyAddress}</div>
-                      )}
-                      {c.registrationNote && (
-                        <div className="truncate text-[12px] text-muted">{c.registrationNote}</div>
-                      )}
-                    </div>
-                    <button className="btn btn-sm btn-primary" onClick={() => { void reviewOrganization(i, true); }}>Approve</button>
-                    <button className="btn btn-sm" onClick={() => { void reviewOrganization(i, false); }}>Reject</button>
-                  </div>
-                ))}
-              {pendingOrgs.length === 0 && (
+              {pendingOrgRows.map(({ c, i }) => (
+                <div key={c.id ?? c.name} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-sm">
+                  <OrgIdentity client={c} />
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setStatusDialog({
+                      index: i, status: "active",
+                      title: `Approve ${c.name}`,
+                      sub: "This account becomes active and its users can sign in.",
+                      confirm: "Approve", requireReason: false,
+                    })}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => setStatusDialog({
+                      index: i, status: "deactivated",
+                      title: `Reject ${c.name}`,
+                      sub: "Record why this registration is being rejected.",
+                      confirm: "Reject", requireReason: true,
+                    })}
+                  >
+                    Reject
+                  </button>
+                </div>
+              ))}
+              {pendingOrgRows.length === 0 && (
                 <p className="rounded-xl border border-dashed border-ink/20 p-4 text-center text-sm text-muted">No organizations pending review.</p>
               )}
             </div>
+
             {activeOrgs.length > 0 && (
-              <div className="mt-3 border-t border-ink/[0.07] pt-3">
-                <div className="label">Approved organizations</div>
-                <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                  {activeOrgs.map((c) => (
-                    <div key={c.id ?? c.name} className="flex items-center gap-2 rounded-xl bg-sand px-3 py-2 text-[13px]">
-                      <span className="truncate font-semibold">{c.name}</span>
-                      <Badge tone="green">active</Badge>
-                      <span className="ml-auto shrink-0 text-muted">
-                        {clientUsers.filter((u) => u.organizationId === c.id).length} users
-                      </span>
+              <div className="mt-4 border-t border-ink/[0.07] pt-3">
+                <div className="label">Active organizations</div>
+                <div className="mt-2 grid gap-2">
+                  {orgRows.filter(({ c }) => clientStatusOf(c) === "active").map(({ c, i }) => (
+                    <div key={c.id ?? c.name} className="flex flex-wrap items-center gap-2 rounded-xl bg-sand px-3 py-2 text-[13px]">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-semibold">{c.name}</span>
+                          <Badge tone="green">active</Badge>
+                          <span className="shrink-0 text-muted">
+                            {clientUsers.filter((u) => u.organizationId === c.id).length} users
+                          </span>
+                        </div>
+                        <OrgAudit client={c} />
+                      </div>
+                      <button className="btn btn-sm" onClick={() => setManagingOrg(i)}>Locations</button>
+                      <button className="btn btn-sm" onClick={() => setEditingClient(i)}>Edit</button>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => setStatusDialog({
+                          index: i, status: "suspended",
+                          title: `Suspend ${c.name}`,
+                          sub: "Explain why this client is being suspended. Recorded for audit.",
+                          confirm: "Suspend", requireReason: true,
+                        })}
+                      >
+                        Suspend
+                      </button>
                     </div>
                   ))}
                 </div>
               </div>
             )}
+
+            {suspendedOrgRows.length > 0 && (
+              <div className="mt-4 border-t border-ink/[0.07] pt-3">
+                <div className="label">Suspended organizations</div>
+                <div className="mt-2 grid gap-2">
+                  {suspendedOrgRows.map(({ c, i }) => (
+                    <div key={c.id ?? c.name} className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-600/20 bg-amber-50 px-3 py-2 text-[13px]">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate font-semibold">{c.name}</span>
+                          <Badge tone="amber">suspended</Badge>
+                        </div>
+                        <OrgAudit client={c} />
+                      </div>
+                      <button
+                        className="btn btn-sm"
+                        onClick={() => setStatusDialog({
+                          index: i, status: "active",
+                          title: `Reactivate ${c.name}`,
+                          sub: "Add a note explaining why access is being restored.",
+                          confirm: "Reactivate", requireReason: true,
+                        })}
+                      >
+                        Reactivate
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {deactivatedOrgRows.length > 0 && (
+              <div className="mt-4 border-t border-ink/[0.07] pt-3">
+                <div className="label">Disapproved / deactivated organizations</div>
+                <div className="mt-2 grid gap-2">
+                  {deactivatedOrgRows.map(({ c, i }) => {
+                    const lastRemoval = [...(c.events ?? [])]
+                      .reverse()
+                      .find((e) => e.action === "rejected" || e.action === "deactivated");
+                    const reactivate = lastRemoval?.action !== "deactivated";
+                    return (
+                      <div key={c.id ?? c.name} className="flex flex-wrap items-center gap-2 rounded-xl border border-red-600/15 bg-red-50/60 px-3 py-2 text-[13px]">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-semibold">{c.name}</span>
+                            <Badge tone="red">{reactivate ? "disapproved" : "deactivated"}</Badge>
+                          </div>
+                          <OrgAudit client={c} />
+                        </div>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          onClick={() => setStatusDialog({
+                            index: i, status: "active",
+                            title: `${reactivate ? "Reactivate" : "Reapprove"} ${c.name}`,
+                            sub: "Add a comment explaining why this organization is approved now.",
+                            confirm: reactivate ? "Reactivate" : "Reapprove", requireReason: true,
+                          })}
+                        >
+                          {reactivate ? "Reactivate" : "Reapprove"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </Card>
+          <EmailDelivery />
+          {role === "Admin" && (
           <Card>
             <SectionHeader
               eyebrow="Workforce"
@@ -271,6 +388,7 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
               )}
             </div>
           </Card>
+          )}
           {editingStaff && (
             <Modal
               title="Edit staff information"
@@ -283,6 +401,7 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
               />
             </Modal>
           )}
+          {role === "Admin" && (
           <Card>
             <SectionHeader
               eyebrow="Client organizations"
@@ -306,6 +425,9 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                       email={m.email}
                       onChange={(status) => { void setProfileStatus(m.id, status); }}
                     />
+                    <button className="btn btn-sm" onClick={() => setEditingClientUser(m)}>
+                      Edit
+                    </button>
                     {m.organizationId && (
                       <button
                         className="btn btn-sm"
@@ -324,9 +446,360 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
               )}
             </div>
           </Card>
+          )}
+          {statusDialog && (
+            <StatusReasonDialog
+              title={statusDialog.title}
+              sub={statusDialog.sub}
+              confirmLabel={statusDialog.confirm}
+              requireReason={statusDialog.requireReason}
+              onClose={() => setStatusDialog(null)}
+              onSubmit={async (reason) => {
+                const ok = await setClientStatus(statusDialog.index, statusDialog.status, reason);
+                if (ok) setStatusDialog(null);
+              }}
+            />
+          )}
+          {editingClient !== null && db.clients[editingClient] && (
+            <EditClientDialog
+              client={db.clients[editingClient]}
+              onClose={() => setEditingClient(null)}
+              onSubmit={async (details) => {
+                const ok = await updateClientDetails(editingClient, details);
+                if (ok) setEditingClient(null);
+              }}
+            />
+          )}
+          {managingOrg !== null && db.clients[managingOrg] && (
+            <ClientLocationsDialog
+              index={managingOrg}
+              clientKey={db.clients[managingOrg].id ?? String(db.clients[managingOrg].slot ?? managingOrg)}
+              clientName={db.clients[managingOrg].name}
+              onClose={() => setManagingOrg(null)}
+            />
+          )}
+          {editingClientUser && (
+            <EditClientUserDialog
+              user={editingClientUser}
+              onClose={() => setEditingClientUser(null)}
+              onSubmit={async (role, status, displayName) => {
+                const ok = await updateClientUser(editingClientUser.id, role, status, displayName);
+                if (ok) setEditingClientUser(null);
+              }}
+            />
+          )}
         </>
       )}
     </div>
+  );
+}
+
+const CLIENT_EVENT_LABEL: Record<ClientEventAction, string> = {
+  approved: "Approved",
+  rejected: "Rejected",
+  suspended: "Suspended",
+  reactivated: "Reactivated",
+  reapproved: "Reapproved",
+  deactivated: "Deactivated",
+  activated: "Activated",
+  updated: "Details updated",
+};
+
+function OrgIdentity({ client }: { client: Client }) {
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="truncate font-bold">{client.name}</div>
+      {client.accountNumber && <div className="truncate text-[12px] font-semibold text-pine-800 tnum">{client.accountNumber}</div>}
+      <div className="truncate text-[12.5px] text-muted">
+        {client.contactName || client.contact || client.registrationEmail || "No contact on file"}
+        {client.contactPhone ? ` · ${client.contactPhone}` : ""}
+      </div>
+      {(client.contactEmail || client.registrationEmail) && (
+        <div className="truncate text-[12px] text-muted">{client.contactEmail || client.registrationEmail}</div>
+      )}
+      {client.companyAddress && <div className="truncate text-[12px] text-muted">{client.companyAddress}</div>}
+      {client.registrationNote && <div className="truncate text-[12px] text-muted">{client.registrationNote}</div>}
+    </div>
+  );
+}
+
+function OrgAudit({ client }: { client: Client }) {
+  const events = client.events ?? [];
+  const latest = events.length ? events[events.length - 1] : undefined;
+  if (!latest && !client.statusBy) return null;
+  const action = latest ? CLIENT_EVENT_LABEL[latest.action] ?? latest.action : "Updated";
+  const actor = latest?.actor || client.statusBy;
+  const reason = latest?.reason || client.statusReason;
+  const at = latest?.at || client.statusAt;
+  const when = at ? new Date(at).toLocaleDateString() : "";
+  return (
+    <div className="mt-0.5 text-[11.5px] text-muted">
+      {action}
+      {actor ? ` by ${actor}` : ""}
+      {when ? ` · ${when}` : ""}
+      {reason ? ` — ${reason}` : ""}
+    </div>
+  );
+}
+
+function StatusReasonDialog({
+  title,
+  sub,
+  confirmLabel,
+  requireReason,
+  onClose,
+  onSubmit,
+}: {
+  title: string;
+  sub: string;
+  confirmLabel: string;
+  requireReason: boolean;
+  onClose: () => void;
+  onSubmit: (reason: string) => Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  return (
+    <Modal title={title} sub={sub} onClose={onClose}>
+      <form
+        className="grid gap-3"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setErr("");
+          const trimmed = reason.trim();
+          if (requireReason && !trimmed) {
+            setErr("A reason is required for the audit record.");
+            return;
+          }
+          setBusy(true);
+          await onSubmit(trimmed);
+          setBusy(false);
+        }}
+      >
+        <label className="grid gap-1.5 text-sm font-semibold">
+          {requireReason ? "Reason / notes" : "Notes (optional)"}
+          <textarea
+            className="input min-h-[96px]"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder="Recorded with your name and the date for the audit trail."
+          />
+        </label>
+        {err && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={busy} aria-busy={busy}>
+            {busy ? "Saving…" : confirmLabel}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const CLIENT_USER_ROLES: Role[] = ["Account Manager", "Account Supervisor", "Operational User"];
+const CLIENT_USER_STATUSES: AccountStatus[] = ["active", "pending", "suspended", "deactivated"];
+
+function EditClientUserDialog({
+  user,
+  onClose,
+  onSubmit,
+}: {
+  user: StaffMember;
+  onClose: () => void;
+  onSubmit: (role: Role, status: AccountStatus, displayName: string) => Promise<void>;
+}) {
+  const [displayName, setDisplayName] = useState(user.displayName ?? "");
+  const [role, setRole] = useState<Role>(
+    CLIENT_USER_ROLES.includes(user.role) ? user.role : "Operational User"
+  );
+  const [status, setStatus] = useState<AccountStatus>(user.status);
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title="Edit organization user" sub={user.email} onClose={onClose}>
+      <form
+        className="grid gap-3"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          await onSubmit(role, status, displayName.trim());
+          setBusy(false);
+        }}
+      >
+        <label className="grid gap-1.5 text-sm font-semibold">Display name
+          <input className="input" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Name shown in the workspace" />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="grid gap-1.5 text-sm font-semibold">Role
+            <select className="input" value={role} onChange={(event) => setRole(event.target.value as Role)}>
+              {CLIENT_USER_ROLES.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Status
+            <select className="input" value={status} onChange={(event) => setStatus(event.target.value as AccountStatus)}>
+              {CLIENT_USER_STATUSES.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={busy} aria-busy={busy}>
+            {busy ? "Saving…" : "Save changes"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EditClientDialog({
+  client,
+  onClose,
+  onSubmit,
+}: {
+  client: Client;
+  onClose: () => void;
+  onSubmit: (details: ClientDetails) => Promise<void>;
+}) {
+  const contactName = client.contactName ?? client.contact ?? "";
+  const nameParts = contactName.trim().split(/\s+/).filter(Boolean);
+  const [form, setForm] = useState<ClientDetails>({
+    ...EMPTY_CLIENT_DETAILS,
+    name: client.name,
+    firstName: client.firstName ?? nameParts[0] ?? "",
+    lastName: client.lastName ?? (nameParts.length > 1 ? nameParts.slice(1).join(" ") : ""),
+    gender: client.gender ?? "",
+    companyAddress: client.companyAddress ?? "",
+    phone: client.phone ?? "",
+    contactName,
+    contactPhone: client.contactPhone ?? "",
+    contactEmail: client.contactEmail ?? client.registrationEmail ?? "",
+    companyIdentifier: client.companyIdentifier ?? "",
+    taxId: client.taxId ?? "",
+    billingContactName: client.billingContactName ?? "",
+    billingContactEmail: client.billingContactEmail ?? "",
+    billingContactPhone: client.billingContactPhone ?? "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const update = (patch: Partial<ClientDetails>) => setForm((current) => ({ ...current, ...patch }));
+  return (
+    <Modal title="Edit organization" sub="Update registration details. Changes are recorded in the audit log." onClose={onClose}>
+      <form
+        className="grid gap-3"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setErr("");
+          const details = normalizeClientDetails(form);
+          const invalid = clientDetailsError(details);
+          if (invalid) {
+            setErr(invalid);
+            return;
+          }
+          setBusy(true);
+          await onSubmit(details);
+          setBusy(false);
+        }}
+      >
+        <ClientDetailsFields value={form} onChange={update} />
+
+        <fieldset className="grid gap-3 rounded-xl border border-ink/10 bg-white/60 p-3">
+          <legend className="label px-1">Contract record</legend>
+          <label className="grid gap-1.5 text-sm font-semibold">Client account number
+            <input className="input tnum" value={client.accountNumber ?? "Generated on save"} readOnly disabled />
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1.5 text-sm font-semibold">Client-provided identifier
+              <input className="input" value={form.companyIdentifier ?? ""} onChange={(e) => update({ companyIdentifier: e.target.value })} placeholder="Their company/team number" />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold">Tax ID number
+              <input className="input" value={form.taxId ?? ""} onChange={(e) => update({ taxId: e.target.value })} placeholder="EIN / Tax ID" autoComplete="off" />
+            </label>
+          </div>
+          <div className="text-[12px] font-bold uppercase tracking-wider text-muted">Billing contact</div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1.5 text-sm font-semibold">Name
+              <input className="input" value={form.billingContactName ?? ""} onChange={(e) => update({ billingContactName: e.target.value })} placeholder="Billing contact" />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold">Phone
+              <input className="input" type="tel" value={form.billingContactPhone ?? ""} onChange={(e) => update({ billingContactPhone: e.target.value })} placeholder="(555) 555-5555" />
+            </label>
+            <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">Email
+              <input className="input" type="email" value={form.billingContactEmail ?? ""} onChange={(e) => update({ billingContactEmail: e.target.value })} placeholder="billing@facility.org" />
+            </label>
+          </div>
+        </fieldset>
+
+        {err && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm font-medium text-red-700 ring-1 ring-red-600/20">{err}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={busy} aria-busy={busy}>
+            {busy ? "Saving…" : "Save changes"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+
+function EmailDelivery() {
+  const { db, refresh, pushToast } = useStore();
+  const messages = (db.emailMessages ?? []).slice(0, 40);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  return (
+    <Card>
+      <SectionHeader
+        eyebrow="Notifications"
+        title="Email delivery"
+        sub="Every notification is logged with its delivery status. Failed messages can be retried."
+      />
+      <div className="mt-3 grid gap-2">
+        {messages.map((message) => (
+          <div key={message.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-[12.5px]">
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-semibold">{message.subject}</div>
+              <div className="truncate text-muted">{message.purpose} · {message.recipient} · {message.attempts} attempt{message.attempts === 1 ? "" : "s"}</div>
+              {message.error && <div className="truncate text-red-700">{message.error}</div>}
+            </div>
+            <Badge tone={message.status === "success" ? "green" : message.status === "failed" ? "red" : message.status === "skipped" ? "amber" : "gray"}>
+              {message.status}
+            </Badge>
+            {(message.status === "failed" || message.status === "skipped") && (
+              <button
+                className="btn btn-sm"
+                disabled={busyId === message.id}
+                onClick={async () => {
+                  setBusyId(message.id);
+                  try {
+                    const res = await fetch("/api/admin/email", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ id: message.id }),
+                    });
+                    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+                    pushToast(json.ok ? "Email resent." : json.error || "Could not resend the email.", json.ok ? "success" : "error");
+                    await refresh();
+                  } catch {
+                    pushToast("Network error resending the email.", "error");
+                  } finally {
+                    setBusyId(null);
+                  }
+                }}
+              >
+                {busyId === message.id ? "Retrying…" : "Retry"}
+              </button>
+            )}
+          </div>
+        ))}
+        {messages.length === 0 && (
+          <p className="rounded-xl border border-dashed border-ink/20 p-3 text-center text-[12.5px] text-muted">
+            No email activity yet.
+          </p>
+        )}
+      </div>
+    </Card>
   );
 }
 
@@ -837,5 +1310,120 @@ export function ReviewChecklist() {
         );
       })}
     </div>
+  );
+}
+
+function ClientLocationsDialog({
+  index,
+  clientKey,
+  clientName,
+  onClose,
+}: {
+  index: number;
+  clientKey: string;
+  clientName: string;
+  onClose: () => void;
+}) {
+  const { db, saveClientLocation, saveClientDepartment } = useStore();
+  const locations = (db.clientLocations ?? []).filter((location) => location.clientId === clientKey);
+  const departments = (db.clientDepartments ?? []).filter((department) => department.clientId === clientKey);
+  const [loc, setLoc] = useState({ id: "", name: "", address: "", phone: "", contact: "", notes: "" });
+  const [dept, setDept] = useState({ id: "", name: "", contactName: "", contactEmail: "", phone: "", notes: "" });
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <Modal title="Locations & departments" sub={clientName} onClose={onClose}>
+      <div className="grid gap-4">
+        <section className="grid gap-2">
+          <div className="label">Locations</div>
+          {locations.map((location) => (
+            <div key={location.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-2.5 text-[12.5px]">
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold">{location.name}</div>
+                <div className="truncate text-muted">{[location.address, location.contact, location.phone].filter(Boolean).join(" · ") || "No details"}</div>
+              </div>
+              <Badge tone={location.active ? "green" : "red"}>{location.active ? "active" : "inactive"}</Badge>
+              <button className="btn btn-sm" onClick={() => setLoc({ id: location.id, name: location.name, address: location.address ?? "", phone: location.phone ?? "", contact: location.contact ?? "", notes: location.notes ?? "" })}>Edit</button>
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  await saveClientLocation(index, { id: location.id, name: location.name, address: location.address, phone: location.phone, contact: location.contact, notes: location.notes, active: !location.active });
+                  setBusy(false);
+                }}
+              >
+                {location.active ? "Deactivate" : "Activate"}
+              </button>
+            </div>
+          ))}
+          {locations.length === 0 && <p className="text-[12.5px] text-muted">No locations yet.</p>}
+          <form
+            className="grid gap-2 rounded-xl bg-sand/60 p-3"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!loc.name.trim()) return;
+              setBusy(true);
+              const ok = await saveClientLocation(index, { id: loc.id || undefined, name: loc.name, address: loc.address, phone: loc.phone, contact: loc.contact, notes: loc.notes, active: true });
+              setBusy(false);
+              if (ok) setLoc({ id: "", name: "", address: "", phone: "", contact: "", notes: "" });
+            }}
+          >
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input className="input !min-h-[38px] text-[13px]" required placeholder="Location name" value={loc.name} onChange={(e) => setLoc({ ...loc, name: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Address" value={loc.address} onChange={(e) => setLoc({ ...loc, address: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Contact" value={loc.contact} onChange={(e) => setLoc({ ...loc, contact: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Phone" value={loc.phone} onChange={(e) => setLoc({ ...loc, phone: e.target.value })} />
+            </div>
+            <button className="btn btn-sm" type="submit" disabled={busy}>{loc.id ? "Save location" : "+ Add location"}</button>
+          </form>
+        </section>
+
+        <section className="grid gap-2 border-t border-ink/[0.07] pt-3">
+          <div className="label">Departments</div>
+          {departments.map((department) => (
+            <div key={department.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-2.5 text-[12.5px]">
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-semibold">{department.name}</div>
+                <div className="truncate text-muted">{[department.contactName, department.contactEmail, department.phone].filter(Boolean).join(" · ") || "No details"}</div>
+              </div>
+              <Badge tone={department.active ? "green" : "red"}>{department.active ? "active" : "inactive"}</Badge>
+              <button className="btn btn-sm" onClick={() => setDept({ id: department.id, name: department.name, contactName: department.contactName ?? "", contactEmail: department.contactEmail ?? "", phone: department.phone ?? "", notes: department.notes ?? "" })}>Edit</button>
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  await saveClientDepartment(index, { id: department.id, name: department.name, contactName: department.contactName, contactEmail: department.contactEmail, phone: department.phone, notes: department.notes, active: !department.active });
+                  setBusy(false);
+                }}
+              >
+                {department.active ? "Deactivate" : "Activate"}
+              </button>
+            </div>
+          ))}
+          {departments.length === 0 && <p className="text-[12.5px] text-muted">No departments yet.</p>}
+          <form
+            className="grid gap-2 rounded-xl bg-sand/60 p-3"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!dept.name.trim()) return;
+              setBusy(true);
+              const ok = await saveClientDepartment(index, { id: dept.id || undefined, name: dept.name, contactName: dept.contactName, contactEmail: dept.contactEmail, phone: dept.phone, notes: dept.notes, active: true });
+              setBusy(false);
+              if (ok) setDept({ id: "", name: "", contactName: "", contactEmail: "", phone: "", notes: "" });
+            }}
+          >
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input className="input !min-h-[38px] text-[13px]" required placeholder="Department name" value={dept.name} onChange={(e) => setDept({ ...dept, name: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Contact name" value={dept.contactName} onChange={(e) => setDept({ ...dept, contactName: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" type="email" placeholder="Contact email" value={dept.contactEmail} onChange={(e) => setDept({ ...dept, contactEmail: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Phone" value={dept.phone} onChange={(e) => setDept({ ...dept, phone: e.target.value })} />
+            </div>
+            <button className="btn btn-sm" type="submit" disabled={busy}>{dept.id ? "Save department" : "+ Add department"}</button>
+          </form>
+        </section>
+      </div>
+    </Modal>
   );
 }

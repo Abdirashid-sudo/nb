@@ -29,6 +29,8 @@ export function ClientPortal({ onNew }: { onNew: () => void }) {
   const { db, role, clientIndex, userEmail, setActiveOrder, manageOrgUser } = useStore();
   const c = db.clients[clientIndex];
   if (!c) return <Card><EmptyState title="No clients yet" /></Card>;
+  const clientKey = c.id ?? String(c.slot ?? clientIndex);
+  const invoices = (db.invoices ?? []).filter((invoice) => invoice.clientId === clientKey);
   const orders = db.orders.filter((o) => o.account === clientIndex);
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -128,6 +130,27 @@ export function ClientPortal({ onNew }: { onNew: () => void }) {
               {(db.orgUsers ?? []).length === 0 && (
                 <p className="text-[13px] text-muted">No organization users loaded.</p>
               )}
+            </div>
+          </Card>
+        )}
+        {role === "Account Manager" && (
+          <Card>
+            <SectionHeader eyebrow="Billing" title="Invoices" sub="Charges reconcile against your contract." />
+            <div className="mt-3 grid gap-2">
+              {invoices.map((invoice) => (
+                <div key={invoice.id} className="rounded-xl border border-ink/10 p-3 text-[13px]">
+                  <div className="flex items-center gap-2">
+                    <b className="truncate">{invoice.periodStart} → {invoice.periodEnd}</b>
+                    <Badge tone={invoice.status === "Finalized" ? "green" : invoice.status === "Void" ? "red" : "amber"}>{invoice.status}</Badge>
+                    <span className="tnum ml-auto font-bold">{money(invoice.total)}</span>
+                  </div>
+                  <div className="mt-0.5 text-[12px] text-muted">
+                    {invoice.orderCount} orders · subtotal {money(invoice.subtotal)}
+                    {invoice.adjustments ? ` · adjustments ${money(invoice.adjustments)}` : ""}
+                  </div>
+                </div>
+              ))}
+              {invoices.length === 0 && <p className="text-[12.5px] text-muted">No invoices yet.</p>}
             </div>
           </Card>
         )}

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { audit, rpcErrorResponse, withCaller } from "@/lib/server-state";
 import { generateAccountLink, isAdminConfigured, supabaseAdmin } from "@/lib/supabase-admin";
 import { sendStaffInvitation } from "@/lib/email";
 import { normalizeStaffDetails, staffDetailsError, type StaffDetails } from "@/lib/account-fields";
@@ -165,6 +165,12 @@ export async function POST(req: Request) {
         })
       : { ok: false, skipped: true as const };
 
+    await audit(sb, ctx, req, {
+      action: "staff.invited",
+      entityType: "profile",
+      entityId: link.userId ?? null,
+      newValues: { email, role, displayName },
+    });
     return NextResponse.json({
       ok: true,
       userId: link.userId,

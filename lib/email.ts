@@ -1,4 +1,5 @@
 import { Resend } from "resend";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 const apiKey = process.env.RESEND_API_KEY ?? "";
 const from = process.env.RESEND_FROM_EMAIL ?? "NB Courier <onboarding@resend.dev>";
@@ -40,13 +41,22 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-interface SendResult {
+export interface SendResult {
   ok: boolean;
   skipped?: boolean;
   error?: string;
 }
 
-export async function sendEmail(options: {
+export interface EmailTracking {
+  sb: SupabaseClient;
+  purpose: string;
+  clientId?: string | null;
+  entityType?: string;
+  entityId?: string | null;
+}
+
+/** Send an email through Resend without writing to the delivery log. */
+export async function deliverEmail(options: {
   to: string | string[];
   subject: string;
   html: string;
@@ -85,6 +95,56 @@ export async function sendEmail(options: {
   }
 }
 
+/** Send an email and record the delivery outcome in public.email_messages. */
+export async function sendEmail(options: {
+  to: string | string[];
+  subject: string;
+  html: string;
+  text: string;
+  replyTo?: string;
+  track?: EmailTracking;
+}): Promise<SendResult> {
+  let logId: string | null = null;
+  if (options.track) {
+    const recipients = (Array.isArray(options.to) ? options.to : [options.to])
+      .map((value) => value.trim())
+      .filter(Boolean)
+      .join(", ");
+    try {
+      const { data } = await options.track.sb.rpc("create_email_message", {
+        p_purpose: options.track.purpose,
+        p_recipient: recipients,
+        p_subject: options.subject,
+        p_body_html: options.html,
+        p_body_text: options.text,
+        p_reply_to: options.replyTo ?? null,
+        p_client_id: options.track.clientId ?? null,
+        p_entity_type: options.track.entityType ?? null,
+        p_entity_id: options.track.entityId ?? null,
+      });
+      logId = (data as { id?: string } | null)?.id ?? null;
+    } catch {
+      // Logging is best-effort; sending still proceeds.
+    }
+  }
+
+  const result = await deliverEmail(options);
+
+  if (logId && options.track) {
+    try {
+      await options.track.sb.rpc("update_email_message", {
+        p_id: logId,
+        p_status: result.ok ? "success" : result.skipped ? "skipped" : "failed",
+        p_error: result.error ?? null,
+        p_attempted: false,
+      });
+    } catch {
+      // Ignore log update failures.
+    }
+  }
+  return result;
+}
+
 function layout(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
@@ -103,6 +163,7 @@ export async function sendRegistrationReceived(input: {
   to: string;
   organizationName: string;
   contact?: string;
+  track?: EmailTracking;
 }): Promise<SendResult> {
   const name = escapeHtml(input.organizationName);
   return sendEmail({
@@ -118,6 +179,7 @@ export async function sendRegistrationReceived(input: {
       "",
       "NB Courier",
     ].join("\n"),
+    track: input.track,
     html: layout(
       "Registration received",
       `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Thanks${input.contact ? `, ${escapeHtml(input.contact)}` : ""}.</p>
@@ -133,6 +195,7 @@ export async function sendAdminNewRegistration(input: {
   contact?: string;
   email?: string;
   note?: string;
+  track?: EmailTracking;
 }): Promise<SendResult> {
   if (adminRecipients.length === 0) {
     console.warn("[email] skipped admin notification (no admin or sender address configured)");
@@ -162,6 +225,7 @@ export async function sendAdminNewRegistration(input: {
       "",
       "NB Courier",
     ].join("\n"),
+    track: input.track,
     html: layout(
       "New registration pending review",
       `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">A new client organization registered and needs approval.</p>
@@ -175,6 +239,7 @@ export async function sendAdminNewRegistration(input: {
 export async function sendOrganizationApproved(input: {
   to: string;
   organizationName: string;
+  track?: EmailTracking;
 }): Promise<SendResult> {
   const name = escapeHtml(input.organizationName);
   return sendEmail({
@@ -189,6 +254,7 @@ export async function sendOrganizationApproved(input: {
       "",
       "NB Courier",
     ].join("\n"),
+    track: input.track,
     html: layout(
       "Your organization is approved",
       `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Good news — <strong>${name}</strong> has been approved.</p>
@@ -203,6 +269,7 @@ export async function sendStaffInvitation(input: {
   role: string;
   displayName?: string;
   actionLink: string;
+  track?: EmailTracking;
 }): Promise<SendResult> {
   const greeting = input.displayName ? `Hi ${input.displayName},` : "Hello,";
   return sendEmail({
@@ -220,6 +287,7 @@ export async function sendStaffInvitation(input: {
       "",
       "NB Courier",
     ].join("\n"),
+    track: input.track,
     html: layout(
       "You're invited to NB Courier",
       `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${escapeHtml(greeting)}</p>
@@ -237,6 +305,7 @@ export async function sendClientInvitation(input: {
   organizationName: string;
   displayName?: string;
   actionLink: string;
+  track?: EmailTracking;
 }): Promise<SendResult> {
   const greeting = input.displayName ? `Hi ${input.displayName},` : "Hello,";
   return sendEmail({
@@ -254,6 +323,7 @@ export async function sendClientInvitation(input: {
       "",
       "NB Courier",
     ].join("\n"),
+    track: input.track,
     html: layout(
       "You're invited to NB Courier",
       `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${escapeHtml(greeting)}</p>
@@ -263,4 +333,36 @@ export async function sendClientInvitation(input: {
        <p style="margin:0;font-size:12.5px;color:#5d7169;">If you were not expecting this invitation, you can ignore this message.</p>`
     ),
   });
+}
+
+/** Re-send a stored message (staff retry of a failed notification). */
+export async function resendEmailMessage(
+  sb: SupabaseClient,
+  row: {
+    id: string;
+    recipient: string;
+    subject: string;
+    body_html?: string | null;
+    body_text?: string | null;
+    reply_to?: string | null;
+  }
+): Promise<SendResult> {
+  const result = await deliverEmail({
+    to: row.recipient.split(",").map((value) => value.trim()).filter(Boolean),
+    subject: row.subject,
+    html: row.body_html ?? "",
+    text: row.body_text ?? "",
+    replyTo: row.reply_to ?? undefined,
+  });
+  try {
+    await sb.rpc("update_email_message", {
+      p_id: row.id,
+      p_status: result.ok ? "success" : result.skipped ? "skipped" : "failed",
+      p_error: result.error ?? null,
+      p_attempted: true,
+    });
+  } catch {
+    // Ignore log update failures.
+  }
+  return result;
 }

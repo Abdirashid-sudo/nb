@@ -1,8 +1,30 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { supabaseServer } from "./supabase-server";
-import { mapOrgUserRows, mapStaffRows } from "./account-mapping";
-import type { AccountStatus, AccountType, DbShape, Role } from "./types";
+import {
+  mapContractDocumentRow,
+  mapContractVersionRow,
+  mapInvoiceAdjustmentRow,
+  mapInvoiceLineRow,
+  mapInvoiceRow,
+  mapAuditEventRow,
+  mapClientDepartmentRow,
+  mapClientLocationRow,
+  mapEmailMessageRow,
+  mapOrgUserRows,
+  mapRateTermsRow,
+  mapStaffRows,
+  type ContractDocumentRow,
+  type ContractVersionRow,
+  type InvoiceAdjustmentRow,
+  type InvoiceLineRow,
+  type InvoiceRow,
+  type AuditEventRow,
+  type EmailMessageRow,
+  type ClientDepartmentRow,
+  type ClientLocationRow,
+} from "./account-mapping";
+import type { AccountStatus, AccountType, ClientEventAction, DbShape, Role } from "./types";
 
 export interface CallerCtx {
   userId: string;
@@ -145,11 +167,21 @@ export function rpcErrorResponse(error: { message: string }): NextResponse {
  * access policy flag is on.
  */
 export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<DbShape> {
-  const [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes, staffRes, orgUsersRes] =
+  const [driversRes, clientsRes, ratesRes, clientEventsRes, contractVersionsRes, contractDocumentsRes, invoicesRes, invoiceLinesRes, invoiceAdjustmentsRes, auditEventsRes, emailMessagesRes, clientLocationsRes, clientDepartmentsRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes, staffRes, orgUsersRes] =
     await Promise.all([
       sb.from("drivers").select("slot,name,car,lift,cap,cool,online,uniform,clear").order("slot"),
-      sb.from("clients").select("id,slot,name,contact,first_name,last_name,gender,company_address,phone,contact_name,contact_phone,contact_email,active,status,registration_email,registration_note").order("slot"),
-      sb.from("client_rates").select("client_id,service,base,rate,return_mode,premium,basis,units,tier,discount"),
+      sb.from("clients").select("id,slot,name,contact,first_name,last_name,gender,company_address,phone,contact_name,contact_phone,contact_email,account_number,company_identifier,tax_id,billing_contact_name,billing_contact_email,billing_contact_phone,active,status,registration_email,registration_note").order("slot"),
+      sb.from("client_rates").select("client_id,service,base,rate,return_mode,premium,basis,units,tier,discount,pricing_model,included_miles,included_miles_scope,excess_rate,base_scope,distance_method,return_method,return_miles,quantity_mode,tiers,tier_reset,stops_enabled,included_stops,extra_stop_fee,stop_charge_basis,stop_charge_scope,waiting_enabled,included_wait_minutes,wait_increment_minutes,wait_increment_rate,partial_increment,waiting_scope,minimum_quantity,minimum_affects_tiers,minimum_charge,minimum_charge_scope,currency,item_types,locations"),
+      sb.from("client_events").select("client_id,action,reason,actor,created_at").order("created_at"),
+      sb.from("contract_versions").select("id,client_id,service,contract_number,version,status,currency,effective_date,expiration_date,terms,created_by_name,approved_by_name,approved_at,created_at").order("created_at"),
+      sb.from("contract_documents").select("id,client_id,service,kind,file_name,storage_path,mime_type,size_bytes,version,status,effective_date,notes,uploaded_by_name,uploaded_at").order("uploaded_at"),
+      sb.from("invoices").select("id,client_id,period_start,period_end,status,currency,subtotal,adjustments,total,order_count,notes,created_by_name,created_at,finalized_by_name,finalized_at").order("period_start", { ascending: false }),
+      sb.from("invoice_lines").select("id,invoice_id,order_id,service_date,order_number,service,quantity,from_site,to_site,mileage,mileage_basis,mileage_rate,base_fee,mileage_charge,waiting_charge,adjustment,line_total").order("service_date"),
+      sb.from("invoice_adjustments").select("id,invoice_id,order_id,amount,reason,created_by_name,created_at").order("created_at"),
+      sb.from("audit_events").select("id,created_at,actor_email,actor_name,actor_role,action,entity_type,entity_id,client_id,result,reason,old_values,new_values,metadata,ip,user_agent").order("created_at", { ascending: false }).limit(500),
+      sb.from("email_messages").select("id,created_at,purpose,recipient,subject,status,error,attempts,client_id,entity_type,entity_id,sent_at,last_attempt_at").order("created_at", { ascending: false }).limit(200),
+      sb.from("client_locations").select("id,client_id,name,address,phone,contact,notes,active").order("name"),
+      sb.from("client_departments").select("id,client_id,name,contact_name,contact_email,phone,notes,active").order("name"),
       sb.from("orders").select("*").order("id"),
       sb.from("order_events").select("order_id,actor,event,created_at").order("created_at"),
       sb.from("instructions").select("id,driver_slot,order_id,body,ack,created_at").order("id"),
@@ -161,13 +193,18 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       sb.rpc("list_organization_users"),
     ]);
 
-  for (const r of [driversRes, clientsRes, ratesRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes]) {
+  for (const r of [driversRes, clientsRes, ratesRes, contractVersionsRes, contractDocumentsRes, invoicesRes, invoiceLinesRes, invoiceAdjustmentsRes, auditEventsRes, emailMessagesRes, clientLocationsRes, clientDepartmentsRes, ordersRes, eventsRes, msgsRes, postsRes, readsRes, plansRes, settingsRes]) {
     if (r.error) {
       if (isSetupError(r.error.message)) {
         throw new Error("setup:Workspace data isn't ready yet. Ask an administrator to finish setup.");
       }
       throw new Error(r.error.message);
     }
+  }
+  // The event log is additive; tolerate a database that predates the migration
+  // instead of taking down the whole workspace snapshot.
+  if (clientEventsRes.error && !isSetupError(clientEventsRes.error.message)) {
+    throw new Error(clientEventsRes.error.message);
   }
 
   const financial = settingsRes.data?.financial ?? true;
@@ -176,20 +213,25 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
   // is on; drivers see their 70% share; dispatchers see no values at all;
   // clients see full values on their own orders (already RLS-scoped).
 
+  const eventsByClient = new Map<string, { action: string; reason: string | null; actor: string | null; at: string }[]>();
+  for (const e of clientEventsRes.data ?? []) {
+    const id = String(e.client_id);
+    if (!eventsByClient.has(id)) eventsByClient.set(id, []);
+    eventsByClient.get(id)!.push({
+      action: String(e.action),
+      reason: (e.reason as string | null) ?? null,
+      actor: (e.actor as string | null) ?? null,
+      at: String(e.created_at),
+    });
+  }
+
   const clients = (clientsRes.data ?? []).map((c) => {
-    const rates: Record<string, {
-      base: number; rate: number; returnMode: "One way" | "Mileage premium" | "Round trip";
-      premium: number; basis: "Previous stop" | "Original pickup";
-      units: "Per item" | "Per trip"; tier: number; discount: number;
-    }> = {};
+    const events = eventsByClient.get(String(c.id)) ?? [];
+    const latest = events.length ? events[events.length - 1] : undefined;
+    const rates: DbShape["clients"][number]["rates"] = {};
     for (const r of ratesRes.data ?? []) {
       if (r.client_id === c.id) {
-        rates[r.service] = {
-          base: num(r.base), rate: num(r.rate),
-          returnMode: r.return_mode, premium: num(r.premium),
-          basis: r.basis, units: r.units,
-          tier: Math.trunc(num(r.tier)), discount: num(r.discount),
-        };
+        rates[r.service] = mapRateTermsRow(r);
       }
     }
     return {
@@ -205,10 +247,29 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       contactName: (c.contact_name as string | null) ?? undefined,
       contactPhone: (c.contact_phone as string | null) ?? undefined,
       contactEmail: (c.contact_email as string | null) ?? undefined,
+      accountNumber: (c.account_number as string | null) ?? undefined,
+      companyIdentifier: (c.company_identifier as string | null) ?? undefined,
+      // The tax ID has its own access rule: staff administration only.
+      taxId:
+        ctx.role === "Admin" || ctx.role === "Manager"
+          ? (c.tax_id as string | null) ?? undefined
+          : undefined,
+      billingContactName: (c.billing_contact_name as string | null) ?? undefined,
+      billingContactEmail: (c.billing_contact_email as string | null) ?? undefined,
+      billingContactPhone: (c.billing_contact_phone as string | null) ?? undefined,
       active: !!c.active,
       status: (c.status as DbShape["clients"][number]["status"]) ?? (c.active ? "active" : "pending"),
       registrationEmail: (c.registration_email as string | null) ?? undefined,
       registrationNote: (c.registration_note as string | null) ?? undefined,
+      statusReason: latest?.reason ?? undefined,
+      statusBy: latest?.actor ?? undefined,
+      statusAt: latest?.at ?? undefined,
+      events: events.map((e) => ({
+        action: e.action as ClientEventAction,
+        reason: e.reason ?? undefined,
+        actor: e.actor ?? undefined,
+        at: e.at,
+      })),
       rates,
     };
   });
@@ -223,12 +284,21 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
   const orders = (ordersRes.data ?? []).map((o) => {
     let value = num(o.value);
     let breakdown = (o.breakdown as string | null) ?? undefined;
+    let pricingSnapshot = (o.pricing_snapshot as DbShape["orders"][number]["pricingSnapshot"]) ?? undefined;
+    let pricingHistory = (o.pricing_history as DbShape["orders"][number]["pricingHistory"]) ?? undefined;
+    let waitingCharge = (o.waiting_charge as number | null) ?? undefined;
     if (ctx.role === "Dispatcher" || (ctx.role === "Manager" && !financial)) {
       value = 0;
       breakdown = undefined;
+      pricingSnapshot = undefined;
+      pricingHistory = undefined;
+      waitingCharge = undefined;
     } else if (ctx.role === "Driver") {
       value = Math.round(value * 0.7 * 100) / 100;
       breakdown = undefined;
+      pricingSnapshot = undefined;
+      pricingHistory = undefined;
+      waitingCharge = undefined;
     }
     return {
       id: Number(o.id),
@@ -256,6 +326,22 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       account: (o.account_slot as number | null) ?? undefined,
       request: (o.request_group as number | null) ?? undefined,
       failed: !!o.failed,
+      invoiceId: (o.invoice_id as string | null) ?? undefined,
+      createdAt: (o.created_at as string | null) ?? undefined,
+      contractVersionId: (o.contract_version_id as string | null) ?? undefined,
+      pricingVersion: o.pricing_version == null ? undefined : Number(o.pricing_version),
+      pricingRevision: o.pricing_revision == null ? undefined : Number(o.pricing_revision),
+      pricingSnapshot,
+      pricingHistory,
+      waitArrival: (o.wait_arrival as string | null) ?? undefined,
+      waitStart: (o.wait_start as string | null) ?? undefined,
+      waitEnd: (o.wait_end as string | null) ?? undefined,
+      waitMinutes: o.wait_minutes == null ? undefined : Number(o.wait_minutes),
+      waitReason: (o.wait_reason as string | null) ?? undefined,
+      waitingCharge,
+      waitRecordedBy: (o.wait_recorded_by_name as string | null) ?? undefined,
+      waitRecordedAt: (o.wait_recorded_at as string | null) ?? undefined,
+      waitingHistory: (o.waiting_history as DbShape["orders"][number]["waitingHistory"]) ?? undefined,
     };
   });
 
@@ -297,6 +383,27 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
   const staff = mapStaffRows(staffRes.data);
   const orgUsers = mapOrgUserRows(orgUsersRes.data);
 
+  const buildInvoices = () => {
+    const linesByInvoice = new Map<string, ReturnType<typeof mapInvoiceLineRow>[]>();
+    for (const row of invoiceLinesRes.data ?? []) {
+      const id = String(row.invoice_id);
+      if (!linesByInvoice.has(id)) linesByInvoice.set(id, []);
+      linesByInvoice.get(id)!.push(mapInvoiceLineRow(row as unknown as InvoiceLineRow));
+    }
+    const adjustmentsByInvoice = new Map<string, ReturnType<typeof mapInvoiceAdjustmentRow>[]>();
+    for (const row of invoiceAdjustmentsRes.data ?? []) {
+      const id = String(row.invoice_id);
+      if (!adjustmentsByInvoice.has(id)) adjustmentsByInvoice.set(id, []);
+      adjustmentsByInvoice.get(id)!.push(mapInvoiceAdjustmentRow(row as unknown as InvoiceAdjustmentRow));
+    }
+    return (invoicesRes.data ?? []).map((row) => {
+      const invoice = mapInvoiceRow(row as unknown as InvoiceRow);
+      invoice.lines = linesByInvoice.get(invoice.id) ?? [];
+      invoice.adjustmentEntries = adjustmentsByInvoice.get(invoice.id) ?? [];
+      return invoice;
+    });
+  };
+
   return {
     staff,
     orgUsers,
@@ -316,6 +423,72 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
     interval: num(interval, 5),
     financial,
     clients,
+    contractVersions: (contractVersionsRes.data ?? []).map((row) =>
+      mapContractVersionRow(row as unknown as ContractVersionRow)
+    ),
+    contractDocuments: (contractDocumentsRes.data ?? []).map((row) =>
+      mapContractDocumentRow(row as unknown as ContractDocumentRow)
+    ),
+    invoices: buildInvoices(),
+    auditEvents: (auditEventsRes.data ?? []).map((row) =>
+      mapAuditEventRow(row as unknown as AuditEventRow)
+    ),
+    emailMessages: (emailMessagesRes.data ?? []).map((row) =>
+      mapEmailMessageRow(row as unknown as EmailMessageRow)
+    ),
+    clientLocations: (clientLocationsRes.data ?? []).map((row) =>
+      mapClientLocationRow(row as unknown as ClientLocationRow)
+    ),
+    clientDepartments: (clientDepartmentsRes.data ?? []).map((row) =>
+      mapClientDepartmentRow(row as unknown as ClientDepartmentRow)
+    ),
     team: { posts, plans, groups: [], saved: {}, muted: [], filter: "All" },
   };
+}
+
+/** Request context captured alongside audit events. */
+export function requestMeta(req: Request): { ip: string | null; userAgent: string | null } {
+  const forwarded = req.headers.get("x-forwarded-for") ?? "";
+  const ip = forwarded.split(",")[0].trim() || req.headers.get("x-real-ip") || null;
+  return { ip, userAgent: req.headers.get("user-agent") };
+}
+
+/**
+ * Write a central audit event. Best-effort: auditing never fails the business
+ * action, and the actor is always derived from the caller's session by the RPC.
+ */
+export async function audit(
+  sb: SupabaseClient,
+  _ctx: CallerCtx,
+  req: Request,
+  event: {
+    action: string;
+    entityType?: string;
+    entityId?: string | number | null;
+    clientId?: string | null;
+    result?: string;
+    reason?: string;
+    oldValues?: unknown;
+    newValues?: unknown;
+    metadata?: unknown;
+  }
+): Promise<void> {
+  try {
+    const { ip, userAgent } = requestMeta(req);
+    await sb.rpc("record_audit_event", {
+      p_action: event.action,
+      p_entity_type: event.entityType ?? "",
+      p_entity_id: event.entityId == null ? null : String(event.entityId),
+      p_client_id: event.clientId ?? null,
+      p_result: event.result ?? "success",
+      p_reason: event.reason ?? "",
+      p_old: event.oldValues ?? null,
+      p_new: event.newValues ?? null,
+      p_metadata: event.metadata ?? null,
+      p_ip: ip,
+      p_user_agent: userAgent,
+    });
+  } catch {
+    // Auditing is best-effort.
+  }
 }

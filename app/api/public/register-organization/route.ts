@@ -65,13 +65,19 @@ export async function POST(req: Request) {
   );
   await Promise.all([
     ...confirmationRecipients.map((to) =>
-      sendRegistrationReceived({ to, organizationName: details.name, contact: details.contactName })
+      sendRegistrationReceived({
+        to,
+        organizationName: details.name,
+        contact: details.contactName,
+        track: { sb, purpose: "registration_received", entityType: "client" },
+      })
     ),
     sendAdminNewRegistration({
       organizationName: details.name,
       contact: details.contactName,
       email: contactEmail,
       note,
+      track: { sb, purpose: "registration_review", entityType: "client" },
     }),
   ]);
 

@@ -79,6 +79,11 @@ export interface ClientDetails {
   contactName: string;
   contactPhone: string;
   contactEmail: string;
+  companyIdentifier?: string;
+  taxId?: string;
+  billingContactName?: string;
+  billingContactEmail?: string;
+  billingContactPhone?: string;
 }
 
 export const EMPTY_CLIENT_DETAILS: ClientDetails = {
@@ -137,6 +142,9 @@ export function clientDetailsError(details: ClientDetails): string | null {
   if (!details.contactName.trim()) return "Contact person name is required.";
   if (!details.contactPhone.trim()) return "Contact person phone number is required.";
   if (!isEmail(details.contactEmail.trim())) return "Enter a valid contact email address.";
+  if (details.billingContactEmail && details.billingContactEmail.trim() && !isEmail(details.billingContactEmail.trim())) {
+    return "Enter a valid billing email address.";
+  }
   return null;
 }
 
@@ -174,15 +182,22 @@ export function normalizeStaffDetails(details: StaffDetails): StaffDetails {
 }
 
 export function normalizeClientDetails(details: ClientDetails): ClientDetails {
+  const firstName = details.firstName.trim();
+  const lastName = details.lastName.trim();
   return {
     name: details.name.trim(),
-    firstName: details.firstName.trim(),
-    lastName: details.lastName.trim(),
+    firstName,
+    lastName,
     gender: details.gender,
     companyAddress: details.companyAddress.trim(),
     phone: details.phone.trim(),
-    contactName: details.contactName.trim(),
+    contactName: details.contactName.trim() || `${firstName} ${lastName}`.trim(),
     contactPhone: details.contactPhone.trim(),
     contactEmail: details.contactEmail.trim(),
+    companyIdentifier: details.companyIdentifier?.trim() || undefined,
+    taxId: details.taxId?.trim() || undefined,
+    billingContactName: details.billingContactName?.trim() || undefined,
+    billingContactEmail: details.billingContactEmail?.trim() || undefined,
+    billingContactPhone: details.billingContactPhone?.trim() || undefined,
   };
 }

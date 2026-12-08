@@ -20,6 +20,7 @@ export function SignOutButton({
       if (isDemoMode) {
         await fetch("/api/demo-logout", { method: "POST" });
       } else {
+        await fetch("/api/audit/session", { method: "POST" }).catch(() => {});
         await supabaseBrowser()?.auth.signOut();
       }
     } finally {

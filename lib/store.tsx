@@ -9,13 +9,23 @@ import React, {
   useRef,
   useState,
 } from "react";
-import type { AccountStatus, AccountType, DbShape, RateTerms, Role } from "./types";
+import type {
+  AccountStatus,
+  AccountType,
+  Client,
+  ClientEventAction,
+  ContractDocumentKind,
+  DbShape,
+  RateTerms,
+  Role,
+} from "./types";
 import { isClientRole } from "./types";
-import { seedDb } from "./seed";
+import { SITES, seedDb } from "./seed";
 import { supabaseBrowser, isSupabaseConfigured } from "./supabase";
 import { isDemoMode } from "./supabase-config";
 import { reason } from "./dispatch";
-import { calculate } from "./pricing";
+import { buildPricingSnapshot, priceContract, waitingChargeFor } from "./pricing";
+import { invoiceLineFromOrder, invoiceTotals } from "./invoices";
 import type { ClientDetails, StaffDetails } from "./account-fields";
 
 /** Server mode = Supabase configured and demo bypass off. All business reads
@@ -111,6 +121,13 @@ function mergeServerDb(parsed: Partial<DbShape> | null | undefined): DbShape {
     interval: typeof parsed?.interval === "number" ? parsed!.interval : 5,
     financial: parsed?.financial ?? true,
     clients: Array.isArray(parsed?.clients) ? parsed!.clients : [],
+    contractVersions: Array.isArray(parsed?.contractVersions) ? parsed!.contractVersions : [],
+    contractDocuments: Array.isArray(parsed?.contractDocuments) ? parsed!.contractDocuments : [],
+    invoices: Array.isArray(parsed?.invoices) ? parsed!.invoices : [],
+    auditEvents: Array.isArray(parsed?.auditEvents) ? parsed!.auditEvents : [],
+    emailMessages: Array.isArray(parsed?.emailMessages) ? parsed!.emailMessages : [],
+    clientLocations: Array.isArray(parsed?.clientLocations) ? parsed!.clientLocations : [],
+    clientDepartments: Array.isArray(parsed?.clientDepartments) ? parsed!.clientDepartments : [],
     team: {
       posts: Array.isArray(team.posts) ? team.posts : [],
       plans: Array.isArray(team.plans) ? team.plans : [],
@@ -206,6 +223,44 @@ export interface OrderEditInput {
   urgent: boolean;
 }
 
+export interface ClientLocationInput {
+  id?: string;
+  name: string;
+  address?: string;
+  phone?: string;
+  contact?: string;
+  notes?: string;
+  active?: boolean;
+}
+
+export interface ClientDepartmentInput {
+  id?: string;
+  name: string;
+  contactName?: string;
+  contactEmail?: string;
+  phone?: string;
+  notes?: string;
+  active?: boolean;
+}
+
+export interface WaitingInput {
+  orderId: number;
+  arrival?: string;
+  waitStart?: string;
+  waitEnd?: string;
+  waitMinutes?: number;
+  reason: string;
+  explanation?: string;
+}
+
+export interface ContractDocumentInput {
+  file: File;
+  kind: ContractDocumentKind;
+  service?: string;
+  effectiveDate?: string;
+  notes?: string;
+}
+
 export interface ReadinessPatch {
   lift: number;
   cap: number;
@@ -266,12 +321,23 @@ interface Store {
   setClientActive: (i: number, active: boolean) => Promise<boolean>;
   saveTerms: (clientIdx: number, service: string, terms: RateTerms) => Promise<boolean>;
   addClient: (input: ClientDetails) => Promise<boolean>;
-  reviewOrganization: (index: number, approve: boolean) => Promise<boolean>;
+  reviewOrganization: (index: number, approve: boolean, reason?: string) => Promise<boolean>;
+  setClientStatus: (index: number, status: AccountStatus, reason?: string) => Promise<boolean>;
+  updateClientDetails: (index: number, details: ClientDetails) => Promise<boolean>;
+  saveClientLocation: (index: number, input: ClientLocationInput) => Promise<boolean>;
+  saveClientDepartment: (index: number, input: ClientDepartmentInput) => Promise<boolean>;
+  uploadContractDocument: (index: number, input: ContractDocumentInput) => Promise<boolean>;
+  recordWaiting: (input: WaitingInput) => Promise<boolean>;
+  generateInvoice: (clientIdx: number, periodStart: string, periodEnd: string) => Promise<boolean>;
+  finalizeInvoice: (invoiceId: string) => Promise<boolean>;
+  adjustInvoice: (invoiceId: string, amount: number, reason: string, orderId?: number) => Promise<boolean>;
+  contractDocumentUrl: (documentId: string) => Promise<string | null>;
   setProfileStatus: (userId: string, status: AccountStatus) => Promise<boolean>;
   addStaffMember: (input: AddStaffInput) => Promise<InviteResult>;
   updateStaffMember: (input: UpdateStaffInput) => Promise<boolean>;
   inviteClientUser: (input: { email: string; organizationId: string; role: Role; displayName?: string }) => Promise<InviteResult>;
   manageOrgUser: (userId: string, role: Role, status: AccountStatus) => Promise<boolean>;
+  updateClientUser: (userId: string, role: Role, status: AccountStatus, displayName?: string) => Promise<boolean>;
   setFinancial: (v: boolean) => Promise<boolean>;
   setReminderInterval: (v: number) => Promise<boolean>;
   sendTeamMessage: (kind: string, target: string, body: string, freq: string) => Promise<boolean>;
@@ -285,6 +351,31 @@ interface Store {
 const Ctx = createContext<Store | null>(null);
 
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+
+const clientStatus = (client: Pick<Client, "status" | "active">): AccountStatus =>
+  client.status ?? (client.active ? "active" : "pending");
+
+function statusAction(previous: AccountStatus, next: AccountStatus): ClientEventAction {
+  if (next === "suspended") return "suspended";
+  if (next === "deactivated") return previous === "pending" ? "rejected" : "deactivated";
+  if (previous === "pending") return "approved";
+  if (previous === "suspended") return "reactivated";
+  if (previous === "deactivated") return "reapproved";
+  return "activated";
+}
+
+function recordClientEvent(
+  client: Client,
+  action: ClientEventAction,
+  reason: string,
+  actor: string
+) {
+  const at = new Date().toISOString();
+  client.statusReason = reason || undefined;
+  client.statusBy = actor;
+  client.statusAt = at;
+  client.events = [...(client.events ?? []), { action, reason: reason || undefined, actor, at }];
+}
 
 export function StoreProvider({
   children,
@@ -639,9 +730,11 @@ export function StoreProvider({
         if (ok) pushToast(`Order NB-${input.id} updated.`, "success");
         return ok;
       }
+      const actor = displayName || userEmail || "Admin";
       mutateLocal((db) => {
         const order = db.orders.find((item) => item.id === input.id);
         if (!order) return;
+        const before = { from: order.from, to: order.to, qty: order.qty };
         order.from = input.from;
         order.to = input.to;
         order.cargo = input.cargo;
@@ -654,12 +747,279 @@ export function StoreProvider({
         order.cool = input.cool;
         order.due = input.due;
         order.urgent = input.urgent;
-        order.history = [...order.history, "Order details updated"];
+
+        const pricingRelevant =
+          before.to !== input.to || before.qty !== input.qty || before.from !== input.from;
+        if (!pricingRelevant) {
+          order.history = [...order.history, "Order details updated"];
+          return;
+        }
+
+        const groupKey = order.request ?? order.id;
+        const group = db.orders
+          .filter((item) => (item.request ?? item.id) === groupKey)
+          .sort((a, b) => a.id - b.id);
+        const origin = group[0]?.from;
+        const stops = group.map((item) => ({ dest: item.to, qty: item.qty }));
+        if (!origin || !SITES.includes(origin) || stops.some((stop) => !SITES.includes(stop.dest))) {
+          order.history = [
+            ...order.history,
+            "Order details updated · Pricing revision skipped (destination outside distance matrix)",
+          ];
+          return;
+        }
+
+        const client = order.account != null ? db.clients[order.account] : undefined;
+        const clientKey = client ? client.id ?? String(client.slot ?? order.account) : undefined;
+        const activeVersion = (db.contractVersions ?? [])
+          .filter((v) => v.clientId === clientKey && v.service === input.cargo && v.status === "Active")
+          .sort((a, b) => b.version - a.version)[0];
+        const terms = activeVersion?.terms ?? client?.rates[input.cargo];
+        if (!terms) {
+          order.history = [
+            ...order.history,
+            "Order details updated · Pricing revision skipped (no contract rules for this service)",
+          ];
+          return;
+        }
+
+        const result = priceContract({ origin, stops }, terms);
+        const snapshot = buildPricingSnapshot(result, { origin, stops }, {
+          contractVersionId: activeVersion?.id,
+          contractNumber: activeVersion?.contractNumber,
+          version: activeVersion?.version,
+          pricingEffectiveDate: activeVersion?.effectiveDate,
+        });
+        const at = new Date().toISOString();
+        group.forEach((item, index) => {
+          const line = result.lines[index];
+          if (!line) return;
+          const previousRevision = item.pricingRevision ?? 1;
+          if (item.pricingSnapshot) {
+            item.pricingHistory = [
+              ...(item.pricingHistory ?? []),
+              {
+                revision: previousRevision,
+                snapshot: item.pricingSnapshot,
+                reason: "Order details changed",
+                actor,
+                at,
+              },
+            ];
+          }
+          item.pricingRevision = previousRevision + 1;
+          item.value = line.value;
+          item.breakdown = line.breakdown;
+          item.mi = line.distance;
+          item.mins = Math.max(5, line.distance * 2);
+          item.pricingSnapshot = snapshot;
+          item.contractVersionId = activeVersion?.id;
+          item.pricingVersion = activeVersion?.version;
+          item.history = [
+            ...item.history,
+            `Pricing revision ${previousRevision + 1} · re-calculated after order change`,
+          ];
+        });
       });
       pushToast(`Order NB-${input.id} updated.`, "success");
       return true;
     },
-    [call, mutateLocal, pushToast]
+    [call, displayName, mutateLocal, pushToast, userEmail]
+  );
+
+  const recordWaiting = useCallback(
+    async (input: WaitingInput): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/orders/waiting", input);
+        if (ok) pushToast(`Waiting recorded for NB-${input.orderId}.`, "success");
+        return ok;
+      }
+      const order = dbRef.current.orders.find((item) => item.id === input.orderId);
+      if (!order) return false;
+      let minutes = input.waitMinutes;
+      if (minutes === undefined || !Number.isFinite(minutes) || minutes < 0) {
+        minutes =
+          input.waitStart && input.waitEnd
+            ? Math.max(0, Math.round((Date.parse(input.waitEnd) - Date.parse(input.waitStart)) / 60000))
+            : 0;
+      }
+      minutes = Math.max(0, Math.round(minutes));
+      const isCorrection = order.waitMinutes !== undefined && order.waitMinutes !== null;
+      if (isCorrection && !input.explanation?.trim()) {
+        pushToast("Explain the correction before saving.", "error");
+        return false;
+      }
+
+      const client = order.account != null ? dbRef.current.clients[order.account] : undefined;
+      const clientKey = client ? client.id ?? String(client.slot ?? order.account) : undefined;
+      const activeVersion = (dbRef.current.contractVersions ?? [])
+        .filter((v) => v.clientId === clientKey && v.service === order.cargo && v.status === "Active")
+        .sort((a, b) => b.version - a.version)[0];
+      const terms = activeVersion?.terms ?? client?.rates[order.cargo];
+      const charge = terms ? waitingChargeFor(terms, { waitMinutes: minutes }).charge : 0;
+
+      const actor = displayName || userEmail || "Staff";
+      const at = new Date().toISOString();
+      mutateLocal((db) => {
+        const target = db.orders.find((item) => item.id === input.orderId);
+        if (!target) return;
+        if (isCorrection) {
+          target.waitingHistory = [
+            ...(target.waitingHistory ?? []),
+            {
+              at,
+              actor,
+              explanation: input.explanation?.trim(),
+              waitStart: target.waitStart,
+              waitEnd: target.waitEnd,
+              waitMinutes: target.waitMinutes,
+              waitReason: target.waitReason,
+              waitingCharge: target.waitingCharge,
+            },
+          ];
+        }
+        const previousCharge = target.waitingCharge ?? 0;
+        target.waitArrival = input.arrival || undefined;
+        target.waitStart = input.waitStart || undefined;
+        target.waitEnd = input.waitEnd || undefined;
+        target.waitMinutes = minutes;
+        target.waitReason = input.reason.trim() || undefined;
+        target.waitingCharge = charge;
+        target.waitRecordedBy = actor;
+        target.waitRecordedAt = at;
+        target.value = Math.max(0, Math.round((target.value - previousCharge + charge) * 100) / 100);
+        target.history = [...target.history, `Waiting recorded · ${minutes} min · $${charge.toFixed(2)}`];
+      });
+      pushToast(`Waiting recorded for NB-${input.orderId}.`, "success");
+      return true;
+    },
+    [call, displayName, mutateLocal, pushToast, userEmail]
+  );
+
+  const generateInvoice = useCallback(
+    async (clientIdx: number, periodStart: string, periodEnd: string): Promise<boolean> => {
+      const client = dbRef.current.clients[clientIdx];
+      if (!client) return false;
+      const slot = client.slot ?? clientIdx;
+      if (SERVER_MODE) {
+        const ok = await call("/api/invoices", { action: "generate", clientSlot: slot, periodStart, periodEnd });
+        if (ok) pushToast("Invoice generated.", "success");
+        return ok;
+      }
+      const clientId = client.id ?? String(slot);
+      const exists = (dbRef.current.invoices ?? []).find(
+        (invoice) =>
+          invoice.clientId === clientId &&
+          invoice.periodStart === periodStart &&
+          invoice.periodEnd === periodEnd &&
+          invoice.status !== "Void"
+      );
+      if (exists) {
+        pushToast("An invoice already exists for that period.", "info");
+        return true;
+      }
+      const orders = dbRef.current.orders.filter(
+        (order) => order.account === clientIdx && order.status === "Delivered" && !order.invoiceId
+      );
+      if (!orders.length) {
+        pushToast("No delivered orders are ready to invoice.", "error");
+        return false;
+      }
+      const actor = displayName || userEmail || "Staff";
+      const now = new Date().toISOString();
+      mutateLocal((db) => {
+        db.invoices = db.invoices ?? [];
+        const lines = orders.map(invoiceLineFromOrder);
+        const subtotal = invoiceTotals(lines);
+        db.invoices.push({
+          id: `inv-${Date.now()}`,
+          clientId,
+          periodStart,
+          periodEnd,
+          status: "Draft",
+          currency: "USD",
+          subtotal,
+          adjustments: 0,
+          total: subtotal,
+          orderCount: lines.length,
+          createdBy: actor,
+          createdAt: now,
+          lines,
+          adjustmentEntries: [],
+        });
+      });
+      pushToast("Invoice generated.", "success");
+      return true;
+    },
+    [call, displayName, mutateLocal, pushToast, userEmail]
+  );
+
+  const finalizeInvoice = useCallback(
+    async (invoiceId: string): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/invoices", { action: "finalize", invoiceId });
+        if (ok) pushToast("Invoice finalized.", "success");
+        return ok;
+      }
+      const invoice = (dbRef.current.invoices ?? []).find((item) => item.id === invoiceId);
+      if (!invoice || invoice.status !== "Draft") {
+        pushToast("Only draft invoices can be finalized.", "error");
+        return false;
+      }
+      const orderIds = new Set((invoice.lines ?? []).map((line) => line.orderId));
+      const conflict = dbRef.current.orders.some(
+        (order) => orderIds.has(order.id) && order.invoiceId && order.invoiceId !== invoiceId
+      );
+      if (conflict) {
+        pushToast("One or more orders are already billed on another invoice.", "error");
+        return false;
+      }
+      const actor = displayName || userEmail || "Staff";
+      const now = new Date().toISOString();
+      mutateLocal((db) => {
+        const target = (db.invoices ?? []).find((item) => item.id === invoiceId);
+        if (!target) return;
+        target.status = "Finalized";
+        target.finalizedBy = actor;
+        target.finalizedAt = now;
+        for (const order of db.orders) {
+          if (orderIds.has(order.id)) order.invoiceId = invoiceId;
+        }
+      });
+      pushToast("Invoice finalized.", "success");
+      return true;
+    },
+    [call, displayName, mutateLocal, pushToast, userEmail]
+  );
+
+  const adjustInvoice = useCallback(
+    async (invoiceId: string, amount: number, reason: string, orderId?: number): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/invoices", { action: "adjust", invoiceId, amount, reason, orderId });
+        if (ok) pushToast("Adjustment recorded.", "success");
+        return ok;
+      }
+      const invoice = (dbRef.current.invoices ?? []).find((item) => item.id === invoiceId);
+      if (!invoice || invoice.status !== "Finalized") {
+        pushToast("Adjustments apply to finalized invoices only.", "error");
+        return false;
+      }
+      const actor = displayName || userEmail || "Staff";
+      const now = new Date().toISOString();
+      mutateLocal((db) => {
+        const target = (db.invoices ?? []).find((item) => item.id === invoiceId);
+        if (!target) return;
+        target.adjustmentEntries = [
+          ...(target.adjustmentEntries ?? []),
+          { id: `adj-${Date.now()}`, orderId, amount, reason, createdBy: actor, createdAt: now },
+        ];
+        target.adjustments = Math.round((target.adjustments + amount) * 100) / 100;
+        target.total = Math.round((target.subtotal + target.adjustments) * 100) / 100;
+      });
+      pushToast("Adjustment recorded.", "success");
+      return true;
+    },
+    [call, displayName, mutateLocal, pushToast, userEmail]
   );
 
   const submitRequest = useCallback(
@@ -674,11 +1034,22 @@ export function StoreProvider({
         setNotice("Choose a customized service to price this request.");
         return false;
       }
-      const rows = calculate(input.origin, input.stops, terms);
-      if (!rows.length || rows.some((x) => x.leg === 0)) {
+      const result = priceContract({ origin: input.origin, stops: input.stops }, terms);
+      const rows = result.lines;
+      if (!rows.length || rows.some((x) => x.distance === 0)) {
         setNotice("Consecutive stops must be different facilities.");
         return false;
       }
+      const clientId = c.id ?? String(c.slot ?? input.accountIdx);
+      const activeVersion = (db.contractVersions ?? [])
+        .filter((v) => v.clientId === clientId && v.service === input.service && v.status === "Active")
+        .sort((a, b) => b.version - a.version)[0];
+      const snapshot = buildPricingSnapshot(result, { origin: input.origin, stops: input.stops }, {
+        contractVersionId: activeVersion?.id,
+        contractNumber: activeVersion?.contractNumber,
+        version: activeVersion?.version,
+        pricingEffectiveDate: activeVersion?.effectiveDate,
+      });
       mutateLocal((db) => {
         const id = Math.max(...db.orders.map((o) => o.id)) + 1;
         rows.forEach((x, i) => {
@@ -697,8 +1068,8 @@ export function StoreProvider({
             weight: input.weight,
             cool: input.cool,
             due: input.due,
-            mins: Math.max(5, x.leg * 2),
-            mi: x.leg,
+            mins: Math.max(5, x.distance * 2),
+            mi: x.distance,
             value: x.value,
             breakdown: x.breakdown,
             driver: null,
@@ -706,6 +1077,9 @@ export function StoreProvider({
             urgent: false,
             issue: "",
             history: [`Request ${id} · Stop ${i + 1} of ${rows.length} · Customized price recorded`],
+            contractVersionId: activeVersion?.id,
+            pricingVersion: activeVersion?.version,
+            pricingSnapshot: snapshot,
           });
         });
       });
@@ -788,12 +1162,7 @@ export function StoreProvider({
         const ok = await call("/api/contracts/terms", {
           slot: dbRef.current.clients[clientIdx]?.slot ?? clientIdx,
           service,
-          terms: {
-            base: terms.base, rate: terms.rate,
-            returnMode: terms.returnMode, premium: terms.premium,
-            basis: terms.basis, units: terms.units,
-            tier: terms.tier, discount: terms.discount,
-          },
+          terms,
         });
         if (ok) pushToast("Customized service terms saved.", "success");
         return ok;
@@ -804,13 +1173,42 @@ export function StoreProvider({
         pushToast("Choose a service name.", "error");
         return false;
       }
+      const actor = displayName || userEmail || "Staff";
       mutateLocal((db) => {
-        if (db.clients[clientIdx]) db.clients[clientIdx].rates[name] = { ...terms };
+        const client = db.clients[clientIdx];
+        if (!client) return;
+        client.rates[name] = { ...terms };
+        db.contractVersions = db.contractVersions ?? [];
+        const clientId = client.id ?? String(client.slot ?? clientIdx);
+        const prior = db.contractVersions.filter(
+          (v) => v.clientId === clientId && v.service === name
+        );
+        const version = prior.reduce((max, v) => Math.max(max, v.version), 0) + 1;
+        for (const v of prior) {
+          if (v.status === "Active") v.status = "Superseded";
+        }
+        const now = new Date().toISOString();
+        db.contractVersions.push({
+          id: `cv-${Date.now()}-${version}`,
+          clientId,
+          service: name,
+          contractNumber: terms.contractNumber,
+          version,
+          status: "Active",
+          currency: terms.currency ?? "USD",
+          effectiveDate: terms.effectiveDate,
+          expirationDate: terms.expirationDate,
+          createdBy: actor,
+          approvedBy: actor,
+          approvedAt: now,
+          createdAt: now,
+          terms: { ...terms },
+        });
       });
       pushToast("Customized service terms saved.", "success");
       return true;
     },
-    [call, mutateLocal, pushToast]
+    [call, displayName, mutateLocal, pushToast, userEmail]
   );
 
   const addClient = useCallback(
@@ -832,7 +1230,10 @@ export function StoreProvider({
           ok = false;
           return;
         }
+        const slot = db.clients.reduce((max, client) => Math.max(max, client.slot ?? 0), -1) + 1;
         db.clients.push({
+          slot,
+          accountNumber: `NB-${String(slot).padStart(5, "0")}`,
           name: org,
           contact: input.contactName,
           firstName: input.firstName,
@@ -843,6 +1244,11 @@ export function StoreProvider({
           contactName: input.contactName,
           contactPhone: input.contactPhone,
           contactEmail: input.contactEmail,
+          companyIdentifier: input.companyIdentifier,
+          taxId: input.taxId,
+          billingContactName: input.billingContactName,
+          billingContactEmail: input.billingContactEmail,
+          billingContactPhone: input.billingContactPhone,
           active: false,
           status: "pending",
           rates: {},
@@ -859,20 +1265,230 @@ export function StoreProvider({
     [call, mutateLocal, pushToast]
   );
 
+  const setClientStatus = useCallback(
+    async (i: number, status: AccountStatus, reason = ""): Promise<boolean> => {
+      const client = dbRef.current.clients[i];
+      if (!client) return false;
+      const trimmed = reason.trim();
+      const actor = displayName || userEmail || "Staff";
+      const slot = client.slot ?? i;
+      if (SERVER_MODE) {
+        const ok = await call("/api/admin/organizations", { slot, status, reason: trimmed });
+        if (ok) pushToast(`Organization ${status === "active" ? "reactivated" : status}.`, "success");
+        return ok;
+      }
+      const previous = clientStatus(client);
+      const action = statusAction(previous, status);
+      if (status !== "active" && !trimmed) {
+        pushToast("A reason is required.", "error");
+        return false;
+      }
+      mutateLocal((db) => {
+        const target = db.clients[i];
+        if (!target) return;
+        target.status = status;
+        target.active = status === "active";
+        recordClientEvent(target, action, trimmed, actor);
+      });
+      pushToast(`Organization status updated to ${status}.`, "success");
+      return true;
+    },
+    [call, displayName, mutateLocal, pushToast, userEmail]
+  );
+
+  const updateClientDetails = useCallback(
+    async (i: number, details: ClientDetails): Promise<boolean> => {
+      const client = dbRef.current.clients[i];
+      if (!client) return false;
+      const slot = client.slot ?? i;
+      if (SERVER_MODE) {
+        const ok = await call("/api/admin/clients/update", { slot, ...details });
+        if (ok) pushToast("Organization details updated.", "success");
+        return ok;
+      }
+      const actor = displayName || userEmail || "Staff";
+      mutateLocal((db) => {
+        const target = db.clients[i];
+        if (!target) return;
+        target.name = details.name;
+        target.contact = details.contactName;
+        target.firstName = details.firstName;
+        target.lastName = details.lastName;
+        target.gender = details.gender;
+        target.companyAddress = details.companyAddress;
+        target.phone = details.phone;
+        target.contactName = details.contactName;
+        target.contactPhone = details.contactPhone;
+        target.contactEmail = details.contactEmail;
+        target.companyIdentifier = details.companyIdentifier;
+        target.taxId = details.taxId;
+        target.billingContactName = details.billingContactName;
+        target.billingContactEmail = details.billingContactEmail;
+        target.billingContactPhone = details.billingContactPhone;
+        recordClientEvent(target, "updated", "Organization details updated", actor);
+      });
+      pushToast("Organization details updated.", "success");
+      return true;
+    },
+    [call, displayName, mutateLocal, pushToast, userEmail]
+  );
+
+  const saveClientLocation = useCallback(
+    async (i: number, input: ClientLocationInput): Promise<boolean> => {
+      const client = dbRef.current.clients[i];
+      if (!client) return false;
+      const clientId = client.id ?? String(client.slot ?? i);
+      if (SERVER_MODE) {
+        const ok = await call("/api/admin/clients/locations", { clientId, ...input });
+        if (ok) pushToast("Location saved.", "success");
+        return ok;
+      }
+      mutateLocal((db) => {
+        db.clientLocations = db.clientLocations ?? [];
+        const existing = input.id ? db.clientLocations.find((location) => location.id === input.id) : undefined;
+        const value = {
+          clientId,
+          name: input.name.trim(),
+          address: input.address?.trim() || undefined,
+          phone: input.phone?.trim() || undefined,
+          contact: input.contact?.trim() || undefined,
+          notes: input.notes?.trim() || undefined,
+          active: input.active !== false,
+        };
+        if (existing) Object.assign(existing, value);
+        else db.clientLocations.push({ id: `loc-${Date.now()}`, ...value });
+      });
+      pushToast("Location saved.", "success");
+      return true;
+    },
+    [call, mutateLocal, pushToast]
+  );
+
+  const saveClientDepartment = useCallback(
+    async (i: number, input: ClientDepartmentInput): Promise<boolean> => {
+      const client = dbRef.current.clients[i];
+      if (!client) return false;
+      const clientId = client.id ?? String(client.slot ?? i);
+      if (SERVER_MODE) {
+        const ok = await call("/api/admin/clients/departments", { clientId, ...input });
+        if (ok) pushToast("Department saved.", "success");
+        return ok;
+      }
+      mutateLocal((db) => {
+        db.clientDepartments = db.clientDepartments ?? [];
+        const existing = input.id ? db.clientDepartments.find((department) => department.id === input.id) : undefined;
+        const value = {
+          clientId,
+          name: input.name.trim(),
+          contactName: input.contactName?.trim() || undefined,
+          contactEmail: input.contactEmail?.trim() || undefined,
+          phone: input.phone?.trim() || undefined,
+          notes: input.notes?.trim() || undefined,
+          active: input.active !== false,
+        };
+        if (existing) Object.assign(existing, value);
+        else db.clientDepartments.push({ id: `dept-${Date.now()}`, ...value });
+      });
+      pushToast("Department saved.", "success");
+      return true;
+    },
+    [call, mutateLocal, pushToast]
+  );
+
+  const uploadContractDocument = useCallback(
+    async (i: number, input: ContractDocumentInput): Promise<boolean> => {
+      const client = dbRef.current.clients[i];
+      if (!client) return false;
+      const clientId = client.id ?? String(client.slot ?? i);
+      if (SERVER_MODE) {
+        setBusy((count) => count + 1);
+        try {
+          const form = new FormData();
+          form.set("clientId", clientId);
+          form.set("slot", String(client.slot ?? i));
+          form.set("kind", input.kind);
+          form.set("service", input.service ?? "");
+          form.set("effectiveDate", input.effectiveDate ?? "");
+          form.set("notes", input.notes ?? "");
+          form.set("file", input.file);
+          const response = await fetch("/api/contracts/documents", { method: "POST", body: form });
+          const json = (await response.json().catch(() => ({}))) as { error?: string };
+          if (!response.ok || json.error) {
+            const message = typeof json.error === "string" ? json.error : "Could not upload the document.";
+            setNotice(message);
+            pushToast(message, "error");
+            return false;
+          }
+          await refresh();
+          pushToast("Contract document uploaded.", "success");
+          return true;
+        } catch {
+          const message = "Network error. Check your connection and try again.";
+          setNotice(message);
+          pushToast(message, "error");
+          return false;
+        } finally {
+          setBusy((count) => Math.max(0, count - 1));
+        }
+      }
+      const actor = displayName || userEmail || "Staff";
+      mutateLocal((db) => {
+        db.contractDocuments = db.contractDocuments ?? [];
+        const version =
+          db.contractDocuments
+            .filter((document) => document.clientId === clientId)
+            .reduce((max, document) => Math.max(max, document.version), 0) + 1;
+        db.contractDocuments.push({
+          id: `cd-${Date.now()}`,
+          clientId,
+          service: input.service || undefined,
+          kind: input.kind,
+          fileName: input.file.name,
+          mimeType: input.file.type || undefined,
+          sizeBytes: input.file.size || undefined,
+          version,
+          status: input.kind === "Signed agreement" ? "Signed" : "Uploaded",
+          effectiveDate: input.effectiveDate || undefined,
+          notes: input.notes || undefined,
+          uploadedBy: actor,
+          uploadedAt: new Date().toISOString(),
+        });
+      });
+      pushToast("Contract document recorded (demo stores metadata only).", "info");
+      return true;
+    },
+    [displayName, mutateLocal, pushToast, refresh, userEmail]
+  );
+
+  const contractDocumentUrl = useCallback(
+    async (documentId: string): Promise<string | null> => {
+      if (!SERVER_MODE) return null;
+      try {
+        const response = await fetch(`/api/contracts/documents?id=${encodeURIComponent(documentId)}`, {
+          cache: "no-store",
+        });
+        const json = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+        if (!response.ok || !json.url) {
+          const message = typeof json.error === "string" ? json.error : "Could not open the document.";
+          pushToast(message, "error");
+          return null;
+        }
+        return json.url;
+      } catch {
+        pushToast("Network error opening the document.", "error");
+        return null;
+      }
+    },
+    [pushToast]
+  );
+
   const reviewOrganization = useCallback(
-    async (i: number, approve: boolean): Promise<boolean> => {
-      const slot = dbRef.current.clients[i]?.slot ?? i;
-      const ok = SERVER_MODE
-        ? await call("/api/admin/organizations", { slot, approve })
-        : (mutateLocal((db) => {
-            if (!db.clients[i]) return;
-            db.clients[i].status = approve ? "active" : "deactivated";
-            db.clients[i].active = approve;
-          }), true);
+    async (i: number, approve: boolean, reason = ""): Promise<boolean> => {
+      const ok = await setClientStatus(i, approve ? "active" : "deactivated", reason);
       if (ok) pushToast(approve ? "Organization approved." : "Organization rejected.", "success");
       return ok;
     },
-    [call, mutateLocal, pushToast]
+    [pushToast, setClientStatus]
   );
 
   const setProfileStatus = useCallback(
@@ -1055,6 +1671,33 @@ export function StoreProvider({
           }), true);
       if (ok) pushToast("Organization access updated.", "success");
       return ok;
+    },
+    [call, mutateLocal, pushToast]
+  );
+
+  const updateClientUser = useCallback(
+    async (userId: string, role: Role, status: AccountStatus, displayName = ""): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/admin/client-users/update", { userId, role, status, displayName });
+        if (ok) pushToast("Organization user updated.", "success");
+        return ok;
+      }
+      mutateLocal((db) => {
+        const member = db.staff?.find((m) => m.id === userId);
+        if (member) {
+          member.role = role;
+          member.status = status;
+          if (displayName) member.displayName = displayName;
+        }
+        const orgUser = db.orgUsers?.find((u) => u.id === userId);
+        if (orgUser) {
+          orgUser.role = role;
+          orgUser.status = status;
+          if (displayName) orgUser.displayName = displayName;
+        }
+      });
+      pushToast("Organization user updated.", "success");
+      return true;
     },
     [call, mutateLocal, pushToast]
   );
@@ -1256,6 +1899,10 @@ export function StoreProvider({
       requestAssistance,
       deleteOrder,
       updateOrder,
+      recordWaiting,
+      generateInvoice,
+      finalizeInvoice,
+      adjustInvoice,
       submitRequest,
       quickOrder,
       setDriverOnline,
@@ -1264,11 +1911,18 @@ export function StoreProvider({
       saveTerms,
       addClient,
       reviewOrganization,
+      setClientStatus,
+      updateClientDetails,
+      saveClientLocation,
+      saveClientDepartment,
+      uploadContractDocument,
+      contractDocumentUrl,
       setProfileStatus,
       addStaffMember,
       updateStaffMember,
       inviteClientUser,
       manageOrgUser,
+      updateClientUser,
       setFinancial,
       setReminderInterval,
       sendTeamMessage,
@@ -1282,8 +1936,8 @@ export function StoreProvider({
       db, role, accountType, accountStatus, organizationId, driverIdx, clientIndex, userEmail, displayName, tab, filter,
       activeOrder, ready, notice, dismissNotice, busy, toasts, pushToast, dismissToast, refresh, assignDriver, sendInstruction,
       ackInstruction, resolveCase, reviewProof, confirmPickup, captureProof,
-      requestAssistance, deleteOrder, updateOrder, submitRequest, quickOrder, setDriverOnline, saveReadiness,
-      setClientActive, saveTerms, addClient, reviewOrganization, setProfileStatus, addStaffMember, updateStaffMember, inviteClientUser, manageOrgUser, setFinancial, setReminderInterval,
+      requestAssistance, deleteOrder, updateOrder, recordWaiting, generateInvoice, finalizeInvoice, adjustInvoice, submitRequest, quickOrder, setDriverOnline, saveReadiness,
+      setClientActive, saveTerms, addClient, reviewOrganization, setClientStatus, updateClientDetails, saveClientLocation, saveClientDepartment, uploadContractDocument, contractDocumentUrl, setProfileStatus, addStaffMember, updateStaffMember, inviteClientUser, manageOrgUser, updateClientUser, setFinancial, setReminderInterval,
       sendTeamMessage, markTeamRead, setTeamFilter, toggleSavedBenefit,
       saveReviewNote, resetDemo,
     ]

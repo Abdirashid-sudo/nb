@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { audit, rpcErrorResponse, withCaller } from "@/lib/server-state";
 
 const CLIENT_ROLES = ["Account Manager", "Account Supervisor", "Operational User"];
 const STATUSES = ["active", "suspended"];
 
 export async function POST(req: Request) {
-  return withCaller(req, async (sb, _ctx, body) => {
+  return withCaller(req, async (sb, ctx, body) => {
     const userId = String(body.userId ?? "");
     const role = String(body.role ?? "");
     const status = String(body.status ?? "active");
@@ -18,6 +18,12 @@ export async function POST(req: Request) {
       p_status: status,
     });
     if (error) return rpcErrorResponse(error);
+    await audit(sb, ctx, req, {
+      action: "org.user.updated",
+      entityType: "profile",
+      entityId: userId,
+      newValues: { role, status },
+    });
     return NextResponse.json({ ok: true });
   });
 }
