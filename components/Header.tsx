@@ -11,12 +11,12 @@ import { useDialogBehavior } from "./ui";
 import { Logo } from "./Logo";
 
 export function Header() {
-  const { role, userEmail, displayName, db, driverIdx, tab, setTab } = useStore();
+  const { role, userEmail, displayName, db, driverIdx, tab, setTab, refresh } = useStore();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const tabs = allowedTabs(role, db.financial);
-  const adminTabs = tabs.filter((t) => ["Administration", "Customized Service Arrangements", "Financials"].includes(t));
+  const adminTabs = tabs.filter((t) => ["Administration", "Client Management", "Customized Service Arrangements", "Financials"].includes(t));
   const mainTabs = tabs.filter((t) => !adminTabs.includes(t));
   const workspace = isClientRole(role) ? "Clients" : role === "Driver" ? "Drivers" : "Operations";
 
@@ -76,6 +76,14 @@ export function Header() {
             <span className="max-w-[160px] truncate">{displayName || userEmail || role}</span>
             <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-pine-950">{role}</span>
           </span>
+          <button
+            className="btn btn-sm hidden !border-white/20 !bg-white/10 !text-white hover:!bg-white/20 sm:inline-flex"
+            type="button"
+            onClick={() => { void refresh(); }}
+            title="Refresh workspace data"
+          >
+            Refresh
+          </button>
           <button className="btn btn-sm hidden !border-white/20 !bg-white/10 !text-white hover:!bg-white/20 sm:inline-flex" onClick={signOut} disabled={busy}>
             {busy ? "Signing out…" : "Sign out"}
           </button>

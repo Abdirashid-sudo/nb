@@ -68,10 +68,11 @@ export async function callerContext(): Promise<
       ),
     };
   }
+  let orgSlot = profile.client_idx ?? 0;
   if (profile.account_type === "client" && profile.organization_id) {
     const { data: org } = await sb
       .from("clients")
-      .select("status")
+      .select("status,slot")
       .eq("id", profile.organization_id)
       .maybeSingle();
     if (!org || org.status !== "active") {
@@ -81,6 +82,9 @@ export async function callerContext(): Promise<
           { status: 403 }
         ),
       };
+    }
+    if (profile.client_idx === null || profile.client_idx === undefined) {
+      orgSlot = Number(org.slot ?? 0);
     }
   }
   return {
@@ -92,7 +96,7 @@ export async function callerContext(): Promise<
       status: (profile.status as AccountStatus) ?? "active",
       organizationId: (profile.organization_id as string | null) ?? null,
       driverIdx: Math.max(0, profile.driver_idx ?? 0),
-      clientIdx: Math.max(0, profile.client_idx ?? 0),
+      clientIdx: Math.max(0, orgSlot),
       email: profile.email || user.email || "",
       displayName: profile.display_name || "",
     },
@@ -175,12 +179,12 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       sb.from("client_events").select("client_id,action,reason,actor,created_at").order("created_at"),
       sb.from("contract_versions").select("id,client_id,service,contract_number,version,status,currency,effective_date,expiration_date,terms,created_by_name,approved_by_name,approved_at,created_at").order("created_at"),
       sb.from("contract_documents").select("id,client_id,service,kind,file_name,storage_path,mime_type,size_bytes,version,status,effective_date,notes,uploaded_by_name,uploaded_at").order("uploaded_at"),
-      sb.from("invoices").select("id,client_id,period_start,period_end,status,currency,subtotal,adjustments,total,order_count,notes,created_by_name,created_at,finalized_by_name,finalized_at").order("period_start", { ascending: false }),
+      sb.from("invoices").select("id,client_id,period_start,period_end,status,currency,subtotal,adjustments,total,order_count,notes,due_date,published_at,created_by_name,created_at,finalized_by_name,finalized_at").order("period_start", { ascending: false }),
       sb.from("invoice_lines").select("id,invoice_id,order_id,service_date,order_number,service,quantity,from_site,to_site,mileage,mileage_basis,mileage_rate,base_fee,mileage_charge,waiting_charge,adjustment,line_total").order("service_date"),
       sb.from("invoice_adjustments").select("id,invoice_id,order_id,amount,reason,created_by_name,created_at").order("created_at"),
       sb.from("audit_events").select("id,created_at,actor_email,actor_name,actor_role,action,entity_type,entity_id,client_id,result,reason,old_values,new_values,metadata,ip,user_agent").order("created_at", { ascending: false }).limit(500),
-      sb.from("email_messages").select("id,created_at,purpose,recipient,subject,status,error,attempts,client_id,entity_type,entity_id,sent_at,last_attempt_at").order("created_at", { ascending: false }).limit(200),
-      sb.from("client_locations").select("id,client_id,name,address,phone,contact,notes,active").order("name"),
+      sb.from("email_messages").select("id,created_at,purpose,recipient,subject,status,channel,provider_id,error,attempts,client_id,entity_type,entity_id,sent_at,delivered_at,last_attempt_at").order("created_at", { ascending: false }).limit(200),
+      sb.from("client_locations").select("id,client_id,name,label,address,street,suite,city,state,zip,phone,contact,notes,active").order("name"),
       sb.from("client_departments").select("id,client_id,name,contact_name,contact_email,phone,notes,active").order("name"),
       sb.from("orders").select("*").order("id"),
       sb.from("order_events").select("order_id,actor,event,created_at").order("created_at"),
@@ -274,6 +278,11 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
     };
   });
 
+  const clientIndexBySlot = new Map<number, number>();
+  clients.forEach((client, index) => {
+    if (client.slot !== undefined) clientIndexBySlot.set(client.slot, index);
+  });
+
   const eventsByOrder = new Map<number, string[]>();
   for (const e of eventsRes.data ?? []) {
     const id = Number(e.order_id);
@@ -323,9 +332,20 @@ export async function scopedState(sb: SupabaseClient, ctx: CallerCtx): Promise<D
       description: (o.description as string | null) ?? undefined,
       photo: (o.photo_url as string | null) ?? undefined,
       breakdown,
-      account: (o.account_slot as number | null) ?? undefined,
+      account: o.account_slot == null
+        ? undefined
+        : clientIndexBySlot.get(Number(o.account_slot)) ?? Number(o.account_slot),
       request: (o.request_group as number | null) ?? undefined,
       failed: !!o.failed,
+      fromAddress: (o.from_address as string | null) ?? undefined,
+      toAddress: (o.to_address as string | null) ?? undefined,
+      fromAddressLabel: (o.from_address_label as string | null) ?? undefined,
+      toAddressLabel: (o.to_address_label as string | null) ?? undefined,
+      fromLocationId: (o.from_location_id as string | null) ?? undefined,
+      toLocationId: (o.to_location_id as string | null) ?? undefined,
+      fromCustomAddress: !!o.from_custom_address,
+      toCustomAddress: !!o.to_custom_address,
+      deliveredAt: (o.delivered_at as string | null) ?? undefined,
       invoiceId: (o.invoice_id as string | null) ?? undefined,
       createdAt: (o.created_at as string | null) ?? undefined,
       contractVersionId: (o.contract_version_id as string | null) ?? undefined,

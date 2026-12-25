@@ -18,6 +18,26 @@ export function supabaseAdmin(): SupabaseClient | null {
   });
 }
 
+export async function generateRecoveryLink(
+  email: string,
+  displayName?: string
+): Promise<AccountLink> {
+  const admin = supabaseAdmin();
+  if (!admin) return { error: "Invitation service is not available right now." };
+  const appUrl = (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
+  const redirectTo = `${appUrl}/set-password`;
+  void displayName;
+  const recovery = await admin.auth.admin.generateLink({
+    type: "recovery",
+    email,
+    options: { redirectTo },
+  });
+  if (recovery.error || !recovery.data?.user) {
+    return { error: recovery.error?.message || "Could not create a password-reset link." };
+  }
+  return { userId: recovery.data.user.id, url: recovery.data.properties?.action_link };
+}
+
 export interface AccountLink {
   userId?: string;
   url?: string;

@@ -71,26 +71,30 @@ function LoginForm() {
   const requestReset = async () => {
     setErr("");
     setResetMsg("");
-    const sb = supabaseBrowser();
-    if (!sb) {
-      setErr("Sign-in isn't available right now. Please contact your administrator.");
-      return;
-    }
     if (!email.trim()) {
       setErr("Enter your email address to reset your password.");
       return;
     }
     setResetting(true);
-    const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${window.location.origin}/set-password`,
-    });
-    void fetch("/api/email/password-reset", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: email.trim() }),
-    }).catch(() => {});
-    setResetting(false);
-    setResetMsg(error ? error.message : "If an account exists, a password-reset link has been sent.");
+    try {
+      const res = await fetch("/api/email/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; emailSent?: boolean };
+      if (!res.ok || json.error) {
+        setErr(json.error || "Could not send the password-reset link.");
+      } else if (json.emailSent === false) {
+        setResetMsg("If an account exists, a password-reset email could not be sent. Check the notification log or contact your administrator.");
+      } else {
+        setResetMsg("If an account exists, a password-reset link has been sent.");
+      }
+    } catch {
+      setErr("Network error sending the password-reset link.");
+    } finally {
+      setResetting(false);
+    }
   };
 
   const signIn = async (e: React.FormEvent) => {

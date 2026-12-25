@@ -29,11 +29,13 @@ export function isStaffRole(role: Role): boolean {
 }
 
 export type OrderStatus =
+  | "Draft"
   | "Unassigned"
   | "Assigned"
   | "In transit"
   | "Delivered"
-  | "Pending review";
+  | "Pending review"
+  | "Cancelled";
 
 export interface Driver {
   id?: string;
@@ -73,6 +75,17 @@ export interface Order {
   account?: number;
   request?: number;
   failed?: boolean;
+  // Address snapshots captured when the order was submitted. Later edits to a
+  // client's saved locations never change a submitted order.
+  fromAddress?: string;
+  toAddress?: string;
+  fromAddressLabel?: string;
+  toAddressLabel?: string;
+  fromLocationId?: string;
+  toLocationId?: string;
+  fromCustomAddress?: boolean;
+  toCustomAddress?: boolean;
+  deliveredAt?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   terms?: any;
   invoiceId?: string;
@@ -273,7 +286,7 @@ export interface ContractDocument {
   uploadedAt?: string;
 }
 
-export type EmailStatus = "queued" | "success" | "failed" | "skipped";
+export type EmailStatus = "queued" | "success" | "delivered" | "failed" | "skipped";
 
 export interface EmailMessage {
   id: string;
@@ -282,13 +295,16 @@ export interface EmailMessage {
   recipient: string;
   subject: string;
   status: EmailStatus;
+  channel?: string;
   error?: string;
   attempts: number;
   clientId?: string;
   entityType?: string;
   entityId?: string;
   sentAt?: string;
+  deliveredAt?: string;
   lastAttemptAt?: string;
+  providerId?: string;
 }
 
 export interface AuditEvent {
@@ -352,6 +368,8 @@ export interface Invoice {
   total: number;
   orderCount: number;
   notes?: string;
+  dueDate?: string;
+  publishedAt?: string;
   createdBy?: string;
   createdAt?: string;
   finalizedBy?: string;
@@ -422,11 +440,31 @@ export interface ClientLocation {
   id: string;
   clientId: string;
   name: string;
+  /** Address label when a site has several entrances/addresses. */
+  label?: string;
   address?: string;
+  street?: string;
+  suite?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   phone?: string;
   contact?: string;
   notes?: string;
   active: boolean;
+}
+
+/** Full address for display, prefer structured fields but honor legacy text. */
+export function locationAddress(location: Pick<ClientLocation, "address" | "street" | "suite" | "city" | "state" | "zip">): string {
+  const parts = [
+    location.street,
+    location.suite,
+    [location.city, location.state, location.zip].filter(Boolean).join(" "),
+  ]
+    .map((part) => (part ?? "").trim())
+    .filter(Boolean);
+  if (parts.length) return parts.join(", ");
+  return (location.address ?? "").trim();
 }
 
 export interface ClientDepartment {

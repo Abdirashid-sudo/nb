@@ -18,6 +18,12 @@ export async function POST(req: Request) {
       p_contact: String(body.contact ?? ""),
       p_notes: String(body.notes ?? ""),
       p_active: body.active !== false,
+      p_label: String(body.label ?? ""),
+      p_street: String(body.street ?? ""),
+      p_suite: String(body.suite ?? ""),
+      p_city: String(body.city ?? ""),
+      p_state: String(body.state ?? ""),
+      p_zip: String(body.zip ?? ""),
     });
     if (error) return rpcErrorResponse(error);
     await audit(sb, ctx, req, {
@@ -25,7 +31,11 @@ export async function POST(req: Request) {
       entityType: "client_location",
       entityId: id,
       clientId,
-      newValues: { name, active: body.active !== false },
+      newValues: {
+        name,
+        label: body.label ?? "",
+        active: body.active !== false,
+      },
     });
     return NextResponse.json({ ok: true });
   });

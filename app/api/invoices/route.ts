@@ -63,8 +63,28 @@ export async function POST(req: Request) {
       if (!Number.isInteger(slot) || !/^\d{4}-\d{2}-\d{2}$/.test(periodStart) || !/^\d{4}-\d{2}-\d{2}$/.test(periodEnd)) {
         return NextResponse.json({ error: "Choose a client and billing period." }, { status: 400 });
       }
+      if (periodEnd < periodStart) {
+        return NextResponse.json({ error: "The period end must be on or after the start." }, { status: 400 });
+      }
       const { data: client } = await sb.from("clients").select("id").eq("slot", slot).maybeSingle();
       if (!client) return NextResponse.json({ error: "Organization not found." }, { status: 404 });
+
+      const { data: existingInvoices } = await sb
+        .from("invoices")
+        .select("id,status")
+        .eq("client_id", client.id)
+        .neq("status", "Void");
+      const billedOrderIds = new Set<number>();
+      const invoiceIds = (existingInvoices ?? []).map((invoice) => String(invoice.id));
+      if (invoiceIds.length) {
+        const { data: existingLines } = await sb
+          .from("invoice_lines")
+          .select("order_id")
+          .in("invoice_id", invoiceIds);
+        for (const line of existingLines ?? []) {
+          if (line.order_id != null) billedOrderIds.add(Number(line.order_id));
+        }
+      }
 
       const { data: orders, error } = await sb
         .from("orders")
@@ -76,11 +96,12 @@ export async function POST(req: Request) {
         .lte("created_at", `${periodEnd}T23:59:59`)
         .order("id");
       if (error) return rpcErrorResponse(error);
-      if (!orders?.length) {
-        return NextResponse.json({ error: "No delivered orders in that period are ready to invoice." }, { status: 400 });
+      const billable = (orders ?? []).filter((row) => !billedOrderIds.has(Number(row.id)));
+      if (!billable.length) {
+        return NextResponse.json({ error: "No delivered orders in that period are ready to invoice. Orders may already be billed or outside the selected period." }, { status: 400 });
       }
 
-      const lines = orders.map((row) => lineFromRow(row as unknown as OrderRow));
+      const lines = billable.map((row) => lineFromRow(row as unknown as OrderRow));
       const { data, error: rpcError } = await sb.rpc("create_invoice_draft", {
         p_client_id: client.id,
         p_period_start: periodStart,

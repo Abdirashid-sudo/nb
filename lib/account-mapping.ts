@@ -297,6 +297,8 @@ export interface InvoiceRow {
   total?: unknown;
   order_count?: unknown;
   notes?: string | null;
+  due_date?: string | null;
+  published_at?: string | null;
   created_by_name?: string | null;
   created_at?: string | null;
   finalized_by_name?: string | null;
@@ -316,6 +318,8 @@ export function mapInvoiceRow(row: InvoiceRow): Invoice {
     total: num(row.total),
     orderCount: Math.trunc(num(row.order_count)),
     notes: row.notes ?? undefined,
+    dueDate: row.due_date ?? undefined,
+    publishedAt: row.published_at ?? undefined,
     createdBy: row.created_by_name ?? undefined,
     createdAt: row.created_at ?? undefined,
     finalizedBy: row.finalized_by_name ?? undefined,
@@ -430,12 +434,15 @@ export interface EmailMessageRow {
   recipient?: string | null;
   subject?: string | null;
   status?: string | null;
+  channel?: string | null;
+  provider_id?: string | null;
   error?: string | null;
   attempts?: unknown;
   client_id?: string | null;
   entity_type?: string | null;
   entity_id?: string | null;
   sent_at?: string | null;
+  delivered_at?: string | null;
   last_attempt_at?: string | null;
 }
 
@@ -447,12 +454,15 @@ export function mapEmailMessageRow(row: EmailMessageRow): EmailMessage {
     recipient: row.recipient ?? "",
     subject: row.subject ?? "",
     status: (row.status as EmailStatus) ?? "queued",
+    channel: row.channel ?? "email",
+    providerId: row.provider_id ?? undefined,
     error: row.error ?? undefined,
     attempts: Math.trunc(num(row.attempts, 1)),
     clientId: row.client_id ?? undefined,
     entityType: row.entity_type ?? undefined,
     entityId: row.entity_id ?? undefined,
     sentAt: row.sent_at ?? undefined,
+    deliveredAt: row.delivered_at ?? undefined,
     lastAttemptAt: row.last_attempt_at ?? undefined,
   };
 }
@@ -461,7 +471,13 @@ export interface ClientLocationRow {
   id: string;
   client_id: string;
   name?: string | null;
+  label?: string | null;
   address?: string | null;
+  street?: string | null;
+  suite?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
   phone?: string | null;
   contact?: string | null;
   notes?: string | null;
@@ -473,7 +489,13 @@ export function mapClientLocationRow(row: ClientLocationRow): ClientLocation {
     id: String(row.id),
     clientId: String(row.client_id),
     name: row.name ?? "",
+    label: row.label ?? undefined,
     address: row.address ?? undefined,
+    street: row.street ?? undefined,
+    suite: row.suite ?? undefined,
+    city: row.city ?? undefined,
+    state: row.state ?? undefined,
+    zip: row.zip ?? undefined,
     phone: row.phone ?? undefined,
     contact: row.contact ?? undefined,
     notes: row.notes ?? undefined,

@@ -47,6 +47,23 @@ export function seedDb(): DbShape {
     clear: true,
   }));
 
+  const clientLocations = [
+    { id: "loc-nv-main", clientId: "demo-north-valley", name: "Main depot", label: "Shipping dock", street: "100 Main Street", suite: "Dock A", city: "Springfield", state: "IL", zip: "62701", active: true },
+    { id: "loc-nv-north", clientId: "demo-north-valley", name: "North clinic", label: "Main entrance", street: "220 North Avenue", city: "Springfield", state: "IL", zip: "62702", active: true },
+    { id: "loc-nv-valley-receiving", clientId: "demo-north-valley", name: "Valley hospital", label: "Receiving", street: "500 Valley Road", suite: "Building B", city: "Springfield", state: "IL", zip: "62703", active: true },
+    { id: "loc-nv-valley-outpatient", clientId: "demo-north-valley", name: "Valley hospital", label: "Outpatient Entrance", street: "510 Valley Road", suite: "Suite 120", city: "Springfield", state: "IL", zip: "62703", active: true },
+    { id: "loc-nv-central", clientId: "demo-north-valley", name: "Central lab", label: "Specimen intake", street: "800 Central Plaza", city: "Springfield", state: "IL", zip: "62704", active: true },
+    { id: "loc-nd-central", clientId: "demo-national-diagnostics", name: "Central lab", label: "Specimen intake", street: "800 Central Plaza", city: "Springfield", state: "IL", zip: "62704", active: true },
+  ];
+  const addressFor = (name: string) => {
+    const location = clientLocations.find((item) => item.clientId === "demo-north-valley" && item.name === name);
+    if (!location) return { address: undefined, label: undefined };
+    return {
+      address: [location.street, location.suite, [location.city, location.state, location.zip].filter(Boolean).join(" ")].filter(Boolean).join(", "),
+      label: location.label,
+    };
+  };
+
   const lanes: [string, string, string][] = [
     ["North depot", "Riverside surgical center", "Surgical trays"],
     ["Central clinic", "Central laboratory", "Specimen tubes"],
@@ -78,6 +95,11 @@ export function seedDb(): DbShape {
       issue: i === 1 ? "Receiving desk requested an updated ETA." : "",
       history: ["Order received · Portal"],
       instructions: "Use the receiving entrance. Confirm the tote count with the receiving clerk.",
+      fromAddress: addressFor(from).address,
+      fromAddressLabel: addressFor(from).label,
+      toAddress: addressFor(to).address,
+      toAddressLabel: addressFor(to).label,
+      createdAt: new Date(2026, 11, 15 + (i % 5), 9, 0).toISOString(),
     });
   });
 
@@ -99,6 +121,7 @@ export function seedDb(): DbShape {
     notes: {},
     interval: 5,
     financial: true,
+    clientLocations,
     clients: [
       {
         id: "demo-north-valley",

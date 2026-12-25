@@ -11,7 +11,7 @@ export function OrderDialog() {
   const {
     db, role, activeOrder, setActiveOrder, driverIdx, clientIndex, serverMode,
     assignDriver, sendInstruction, resolveCase, reviewProof,
-    confirmPickup, captureProof, requestAssistance, deleteOrder, recordWaiting,
+    confirmPickup, captureProof, requestAssistance, deleteOrder, recordWaiting, submitOrder,
   } = useStore();
   const [note, setNote] = useState("");
   const [loc, setLoc] = useState("At approved stop");
@@ -92,6 +92,22 @@ export function OrderDialog() {
 
           {/* Facts */}
           <dl className="grid gap-2 rounded-xl bg-sand p-3.5 text-[13.5px]">
+            <div className="flex gap-2">
+              <dt className="w-24 shrink-0 font-semibold text-muted">Pickup</dt>
+              <dd className="min-w-0">
+                <span className="font-semibold">{o.from}</span>
+                {o.fromAddressLabel ? <span className="text-muted"> · {o.fromAddressLabel}</span> : null}
+                <div className="text-[12.5px] text-muted">{o.fromAddress || "No address captured on this order"}</div>
+              </dd>
+            </div>
+            <div className="flex gap-2">
+              <dt className="w-24 shrink-0 font-semibold text-muted">Drop-off</dt>
+              <dd className="min-w-0">
+                <span className="font-semibold">{o.to}</span>
+                {o.toAddressLabel ? <span className="text-muted"> · {o.toAddressLabel}</span> : null}
+                <div className="text-[12.5px] text-muted">{o.toAddress || "No address captured on this order"}</div>
+              </dd>
+            </div>
             <div className="flex gap-2"><dt className="w-24 shrink-0 font-semibold text-muted">Driver</dt><dd className="font-medium">{o.driver !== null && db.drivers[o.driver] ? db.drivers[o.driver].name : "Awaiting assignment"}</dd></div>
             {o.contact && <div className="flex gap-2"><dt className="w-24 shrink-0 font-semibold text-muted">Contact</dt><dd>{o.contact} · {o.phone}</dd></div>}
             {o.description && <div className="flex gap-2"><dt className="w-24 shrink-0 font-semibold text-muted">Contents</dt><dd>{o.description}</dd></div>}
@@ -145,6 +161,19 @@ export function OrderDialog() {
                 )}
               </div>
             </details>
+          )}
+
+          {o.status === "Draft" && (isOps || isClientRole(role)) && (
+            <section className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-600/25 bg-amber-50 p-3.5 text-sm">
+              <span className="badge badge-amber">Draft · not submitted</span>
+              <span className="text-amber-900">This order is not in the dispatch queue yet.</span>
+              <button
+                className="btn btn-sm btn-primary ml-auto"
+                onClick={() => { void submitOrder(o.id); }}
+              >
+                Submit order
+              </button>
+            </section>
           )}
 
           {(isDriver || isOps) && (

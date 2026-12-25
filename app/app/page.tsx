@@ -7,6 +7,7 @@ import { Cases, DispatchBoard, FleetView } from "@/components/Dispatch";
 import { Instructions, Ledger, MyRoute } from "@/components/Driver";
 import { ClientPortal, Contracts, NewRequestForm } from "@/components/Client";
 import { Administration, Benefits, Financials, ReviewChecklist, TeamMessages } from "@/components/Ops";
+import { ClientManagement } from "@/components/ClientManagement";
 import { Invoices } from "@/components/Invoices";
 import { AuditLog } from "@/components/Audit";
 import { OrderDialog, QuickOrderForm } from "@/components/OrderDialog";
@@ -36,6 +37,7 @@ const TAB_ICONS: Record<string, string> = {
   Invoices: "🧾",
   "Audit log": "🗂",
   Administration: "⚙",
+  "Client Management": "◫",
   "Customized Service Arrangements": "◈",
   "Review checklist": "✓",
   "My route": "◎",
@@ -46,7 +48,7 @@ const TAB_ICONS: Record<string, string> = {
 
 export default function DashboardPage() {
   const s = useStore();
-  const { db, role, tab, setTab, driverIdx, clientIndex, serverMode, ready, notice, dismissNotice, refresh } = s;
+  const { db, role, tab, setTab, driverIdx, clientIndex, organizationId, serverMode, ready, notice, dismissNotice, refresh } = s;
   const [dialog, setDialog] = useState<Dialog>(null);
 
   const isDriver = role === "Driver";
@@ -65,9 +67,11 @@ export default function DashboardPage() {
     () => (isDriver ? db.orders.filter((o) => o.driver === driverIdx) : db.orders),
     [db.orders, isDriver, driverIdx]
   );
-  const open = orders.filter((o) => o.status !== "Delivered");
+  const open = orders.filter((o) => o.status !== "Delivered" && o.status !== "Draft" && o.status !== "Cancelled");
   const routeQueue = isDriver ? queue(db, driverIdx) : [];
   const unread = db.msgs.filter((m) => m.driver === driverIdx && !m.ack).length;
+  const clientAccount = db.clients[clientIndex] ?? db.clients.find((c) => c.id === organizationId) ?? db.clients[0];
+  const clientAccountIdx = clientAccount ? db.clients.indexOf(clientAccount) : -1;
   const attention = db.orders.filter((o) => o.issue || o.status === "Pending review").length;
 
   const tabCount = (t: string): number | null => {
@@ -128,7 +132,8 @@ export default function DashboardPage() {
       case "Financials": return <Financials />;
       case "Invoices": return <Invoices />;
       case "Audit log": return <AuditLog />;
-      case "Administration": return <Administration onAddClient={() => setDialog({ k: "register" })} />;
+      case "Administration": return <Administration onAddClient={() => setDialog({ k: "register" })} onOpenClientManagement={() => setTab("Client Management")} />;
+      case "Client Management": return <ClientManagement onAddClient={() => setDialog({ k: "register" })} />;
       case "Customized Service Arrangements": return <Contracts onManage={(i) => setDialog({ k: "manage", i })} />;
       case "Team messages": return <TeamMessages />;
       case "Driver benefits": return <Benefits />;
@@ -226,10 +231,10 @@ export default function DashboardPage() {
         >
           {isClientRole(role) ? (
             <>
-              <Stat label="Customized services" value={String(Object.keys(db.clients[clientIndex]?.rates || {}).length)} icon="◈" tone="blue" hint="Active rate cards" />
-              <Stat label="Delivery stops" value={String(db.orders.filter((o) => o.account === clientIndex).length)} icon="📦" hint="This review period" />
-              <Stat label="Delivered" value={String(db.orders.filter((o) => o.account === clientIndex && o.status === "Delivered").length)} icon="✓" tone="green" hint="Delivery confirmed" />
-              <Stat label="Account" value={db.clients[clientIndex]?.active ? "Active" : "Pending"} icon="●" tone={db.clients[clientIndex]?.active ? "green" : "amber"} hint={db.clients[clientIndex]?.name ?? ""} />
+              <Stat label="Customized services" value={String(Object.keys(clientAccount?.rates || {}).length)} icon="◈" tone="blue" hint="Active rate cards" />
+              <Stat label="Delivery stops" value={String(db.orders.filter((o) => o.account === clientAccountIdx).length)} icon="📦" hint="This review period" />
+              <Stat label="Delivered" value={String(db.orders.filter((o) => o.account === clientAccountIdx && o.status === "Delivered").length)} icon="✓" tone="green" hint="Delivery confirmed" />
+              <Stat label="Account" value={clientAccount?.active ? "Active" : "Pending"} icon="●" tone={clientAccount?.active ? "green" : "amber"} hint={clientAccount?.name ?? ""} />
             </>
           ) : isDriver ? (
             <>
