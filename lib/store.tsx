@@ -25,7 +25,7 @@ import { supabaseBrowser, isSupabaseConfigured } from "./supabase";
 import { isDemoMode } from "./supabase-config";
 import { reason } from "./dispatch";
 import { buildPricingSnapshot, priceContract, waitingChargeFor } from "./pricing";
-import { invoiceLineFromOrder, invoiceTotals } from "./invoices";
+import { invoiceDueDate, invoiceEligibility, invoiceLineFromOrder, invoiceTotals } from "./invoices";
 import type { ClientDetails, StaffDetails } from "./account-fields";
 
 /** Server mode = Supabase configured and demo bypass off. All business reads
@@ -182,11 +182,28 @@ function saveState(next: DbShape) {
   pushRemote(next, ts);
 }
 
+export interface AddressSnapshotInput {
+  address: string;
+  label?: string;
+  locationId?: string;
+  custom?: boolean;
+}
+
+export interface NewRequestStopInput {
+  dest: string;
+  qty: number;
+  address?: string;
+  label?: string;
+  locationId?: string;
+  custom?: boolean;
+}
+
 export interface NewRequestInput {
   accountIdx: number;
   service: string;
   origin: string;
-  stops: { dest: string; qty: number }[];
+  stops: NewRequestStopInput[];
+  pickup?: AddressSnapshotInput;
   contents: string;
   contact: string;
   phone: string;
@@ -194,6 +211,7 @@ export interface NewRequestInput {
   weight: number;
   due: number;
   cool: boolean;
+  status?: "Draft" | "Unassigned";
 }
 
 export interface QuickOrderInput {
@@ -226,7 +244,13 @@ export interface OrderEditInput {
 export interface ClientLocationInput {
   id?: string;
   name: string;
+  label?: string;
   address?: string;
+  street?: string;
+  suite?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
   phone?: string;
   contact?: string;
   notes?: string;
@@ -331,7 +355,10 @@ interface Store {
   generateInvoice: (clientIdx: number, periodStart: string, periodEnd: string) => Promise<boolean>;
   finalizeInvoice: (invoiceId: string) => Promise<boolean>;
   adjustInvoice: (invoiceId: string, amount: number, reason: string, orderId?: number) => Promise<boolean>;
+  submitOrder: (orderId: number) => Promise<boolean>;
   contractDocumentUrl: (documentId: string) => Promise<string | null>;
+  sendPasswordReset: (email: string) => Promise<boolean>;
+  retryEmailMessage: (messageId: string) => Promise<boolean>;
   setProfileStatus: (userId: string, status: AccountStatus) => Promise<boolean>;
   addStaffMember: (input: AddStaffInput) => Promise<InviteResult>;
   updateStaffMember: (input: UpdateStaffInput) => Promise<boolean>;
@@ -377,6 +404,21 @@ function recordClientEvent(
   client.events = [...(client.events ?? []), { action, reason: reason || undefined, actor, at }];
 }
 
+function pushDemoNotification(db: DbShape, purpose: string, recipient: string | undefined, subject: string) {
+  db.emailMessages = db.emailMessages ?? [];
+  db.emailMessages.unshift({
+    id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    createdAt: new Date().toISOString(),
+    purpose,
+    recipient: recipient || "operations@nbcourier.test",
+    subject,
+    status: "skipped",
+    channel: "email",
+    error: "Demo mode — email delivery is simulated.",
+    attempts: 1,
+  });
+}
+
 export function StoreProvider({
   children,
   initialRole,
@@ -403,7 +445,7 @@ export function StoreProvider({
   const prefsRef = useRef<Prefs>(loadPrefs());
   const [role] = useState<Role>(initialRole);
   const [driverIdx] = useState(initialDriverIdx);
-  const [clientIndex] = useState(initialClientIdx);
+  const [clientIndex, setClientIndex] = useState(initialClientIdx);
   const [tab, setTab] = useState(
     initialRole === "Driver" ? "My route" : isClientRole(initialRole) ? "Client portal" : "Dispatch board"
   );
@@ -450,14 +492,27 @@ export function StoreProvider({
   const applyServer = useCallback(
     (next: DbShape): void => {
       const merged = overlayPrefs(mergeServerDb(next));
+      if (accountType === "client") {
+        const byOrg = organizationId
+          ? merged.clients.findIndex((client) => client.id === organizationId)
+          : -1;
+        const bySlot = merged.clients.findIndex((client) => client.slot === initialClientIdx);
+        const resolved = byOrg >= 0 ? byOrg : bySlot >= 0 ? bySlot : 0;
+        setClientIndex(resolved);
+      }
       dbRef.current = merged;
       setDb(merged);
     },
-    [overlayPrefs]
+    [accountType, initialClientIdx, organizationId, overlayPrefs]
   );
 
   const refresh = useCallback(async (): Promise<boolean> => {
-    if (!SERVER_MODE) return true;
+    if (!SERVER_MODE) {
+      const local = loadLocal();
+      dbRef.current = local;
+      setDb(local);
+      return true;
+    }
     try {
       const r = await fetch("/api/state", { cache: "no-store" });
       const j = (await r.json().catch(() => ({}))) as { db?: DbShape; error?: string };
@@ -483,8 +538,21 @@ export function StoreProvider({
       dbRef.current = local;
       setDb(local);
 
+      const onStorage = (event: StorageEvent) => {
+        if (event.key !== LS_KEY) return;
+        const local = loadLocal();
+        dbRef.current = local;
+        setDb(local);
+      };
+      if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+
       const sb = supabaseBrowser();
-      if (!sb || !isSupabaseConfigured) return;
+      if (!sb || !isSupabaseConfigured) {
+        return () => {
+          cancelled = true;
+          if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+        };
+      }
 
       sb.from("app_state")
         .select("data, updated_at")
@@ -501,6 +569,7 @@ export function StoreProvider({
         });
       return () => {
         cancelled = true;
+        if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
       };
     }
 
@@ -587,6 +656,8 @@ export function StoreProvider({
         o.driver = slot;
         o.status = "Assigned";
         o.history.push(`Assigned to ${name} · ${new Date().toLocaleTimeString()}`);
+        const client = o.account != null ? db.clients[o.account] : undefined;
+        pushDemoNotification(db, "order_assigned", client?.contactEmail || client?.registrationEmail, `Order NB-${orderId} assigned to ${name}`);
       });
       return true;
     },
@@ -635,25 +706,36 @@ export function StoreProvider({
             o.issue = "";
             o.history.push(`Case resolved · ${stamp}`);
             break;
-          case "approve":
+          case "approve": {
             o.status = "Delivered";
             o.failed = false;
+            o.deliveredAt = new Date().toISOString();
             o.history.push(`Evidence approved · ${stamp}`);
+            const client = o.account != null ? db.clients[o.account] : undefined;
+            pushDemoNotification(db, "order_delivered", client?.contactEmail || client?.registrationEmail, `Order NB-${o.id} delivered`);
             break;
+          }
           case "reject":
             o.status = "In transit";
             o.failed = false;
             o.history.push(`Evidence rejected · ${stamp}`);
             break;
-          case "pickup":
+          case "pickup": {
             o.status = "In transit";
             o.history.push(`Pickup confirmed · ${note} · ${stamp}`);
+            const client = o.account != null ? db.clients[o.account] : undefined;
+            pushDemoNotification(db, "order_picked_up", client?.contactEmail || client?.registrationEmail, `Order NB-${o.id} picked up`);
             break;
-          case "deliver":
+          }
+          case "deliver": {
             o.status = "Delivered";
             o.failed = false;
+            o.deliveredAt = new Date().toISOString();
             o.history.push(`Simulated at-stop confirmation captured and verified · ${stamp}`);
+            const client = o.account != null ? db.clients[o.account] : undefined;
+            pushDemoNotification(db, "order_delivered", client?.contactEmail || client?.registrationEmail, `Order NB-${o.id} delivered`);
             break;
+          }
           case "offline_proof":
             o.status = "Pending review";
             o.failed = false;
@@ -907,7 +989,8 @@ export function StoreProvider({
         return ok;
       }
       const clientId = client.id ?? String(slot);
-      const exists = (dbRef.current.invoices ?? []).find(
+      const existingInvoices = dbRef.current.invoices ?? [];
+      const exists = existingInvoices.find(
         (invoice) =>
           invoice.clientId === clientId &&
           invoice.periodStart === periodStart &&
@@ -918,11 +1001,16 @@ export function StoreProvider({
         pushToast("An invoice already exists for that period.", "info");
         return true;
       }
-      const orders = dbRef.current.orders.filter(
-        (order) => order.account === clientIdx && order.status === "Delivered" && !order.invoiceId
+      const { eligible: orders, excluded } = invoiceEligibility(
+        dbRef.current.orders,
+        clientIdx,
+        periodStart,
+        periodEnd,
+        existingInvoices
       );
       if (!orders.length) {
-        pushToast("No delivered orders are ready to invoice.", "error");
+        const why = excluded[0]?.reason ? ` ${excluded[0].reason}.` : "";
+        pushToast(`No delivered orders are ready to invoice.${why}`, "error");
         return false;
       }
       const actor = displayName || userEmail || "Staff";
@@ -942,6 +1030,7 @@ export function StoreProvider({
           adjustments: 0,
           total: subtotal,
           orderCount: lines.length,
+          dueDate: invoiceDueDate(periodEnd),
           createdBy: actor,
           createdAt: now,
           lines,
@@ -958,7 +1047,7 @@ export function StoreProvider({
     async (invoiceId: string): Promise<boolean> => {
       if (SERVER_MODE) {
         const ok = await call("/api/invoices", { action: "finalize", invoiceId });
-        if (ok) pushToast("Invoice finalized.", "success");
+        if (ok) pushToast("Invoice finalized and published to the client portal.", "success");
         return ok;
       }
       const invoice = (dbRef.current.invoices ?? []).find((item) => item.id === invoiceId);
@@ -982,11 +1071,15 @@ export function StoreProvider({
         target.status = "Finalized";
         target.finalizedBy = actor;
         target.finalizedAt = now;
+        target.publishedAt = now;
         for (const order of db.orders) {
-          if (orderIds.has(order.id)) order.invoiceId = invoiceId;
+          if (orderIds.has(order.id)) {
+            order.invoiceId = invoiceId;
+            order.deliveredAt = order.deliveredAt ?? now;
+          }
         }
       });
-      pushToast("Invoice finalized.", "success");
+      pushToast("Invoice finalized and published to the client portal.", "success");
       return true;
     },
     [call, displayName, mutateLocal, pushToast, userEmail]
@@ -1022,10 +1115,39 @@ export function StoreProvider({
     [call, displayName, mutateLocal, pushToast, userEmail]
   );
 
+  const submitOrder = useCallback(
+    async (orderId: number): Promise<boolean> => {
+      if (SERVER_MODE) {
+        const ok = await call("/api/orders/submit", { id: orderId });
+        if (ok) pushToast(`Order NB-${orderId} submitted.`, "success");
+        return ok;
+      }
+      mutateLocal((db) => {
+        const order = db.orders.find((item) => item.id === orderId);
+        if (!order || order.status !== "Draft") return;
+        order.status = "Unassigned";
+        order.history = [...order.history, "Order submitted"];
+        const client = order.account != null ? db.clients[order.account] : undefined;
+        pushDemoNotification(db, "order_submitted", client?.contactEmail || client?.registrationEmail, `Order NB-${orderId} submitted`);
+      });
+      pushToast(`Order NB-${orderId} submitted.`, "success");
+      return true;
+    },
+    [call, mutateLocal, pushToast]
+  );
+
   const submitRequest = useCallback(
     async (input: NewRequestInput): Promise<boolean> => {
       if (SERVER_MODE) {
-        return call("/api/requests", { ...input, stops: input.stops });
+        const client = dbRef.current.clients[input.accountIdx];
+        const accountSlot = client?.slot ?? input.accountIdx;
+        return call("/api/requests", {
+          ...input,
+          accountSlot,
+          stops: input.stops,
+          pickup: input.pickup,
+          status: input.status ?? "Unassigned",
+        });
       }
       const db = dbRef.current;
       const c = db.clients[input.accountIdx];
@@ -1050,9 +1172,12 @@ export function StoreProvider({
         version: activeVersion?.version,
         pricingEffectiveDate: activeVersion?.effectiveDate,
       });
+      const status = input.status === "Draft" ? "Draft" : "Unassigned";
       mutateLocal((db) => {
-        const id = Math.max(...db.orders.map((o) => o.id)) + 1;
+        const id = Math.max(...db.orders.map((o) => o.id), 0) + 1;
+        const createdAt = new Date().toISOString();
         rows.forEach((x, i) => {
+          const stop = input.stops[i];
           db.orders.push({
             id: id + i,
             request: id,
@@ -1073,15 +1198,29 @@ export function StoreProvider({
             value: x.value,
             breakdown: x.breakdown,
             driver: null,
-            status: "Unassigned",
+            status,
             urgent: false,
             issue: "",
-            history: [`Request ${id} · Stop ${i + 1} of ${rows.length} · Customized price recorded`],
+            history: [status === "Draft"
+              ? `Draft saved · Stop ${i + 1} of ${rows.length}`
+              : `Request ${id} · Stop ${i + 1} of ${rows.length} · Customized price recorded`],
+            createdAt,
+            fromAddress: input.pickup?.address || undefined,
+            fromAddressLabel: input.pickup?.label || undefined,
+            fromLocationId: input.pickup?.locationId || undefined,
+            fromCustomAddress: !!input.pickup?.custom,
+            toAddress: stop?.address || undefined,
+            toAddressLabel: stop?.label || undefined,
+            toLocationId: stop?.locationId || undefined,
+            toCustomAddress: !!stop?.custom,
             contractVersionId: activeVersion?.id,
             pricingVersion: activeVersion?.version,
             pricingSnapshot: snapshot,
           });
         });
+        if (status !== "Draft") {
+          pushDemoNotification(db, "order_submitted", c.contactEmail || c.registrationEmail || c.billingContactEmail, `Order NB-${id} submitted`);
+        }
       });
       return true;
     },
@@ -1092,8 +1231,9 @@ export function StoreProvider({
     async (input: QuickOrderInput): Promise<boolean> => {
       if (SERVER_MODE) return call("/api/quick-orders", input);
       mutateLocal((db) => {
+        const id = Math.max(...db.orders.map((o) => o.id), 0) + 1;
         db.orders.push({
-          id: Math.max(...db.orders.map((o) => o.id)) + 1,
+          id,
           from: input.from,
           to: input.to,
           cargo: input.cargo,
@@ -1110,7 +1250,9 @@ export function StoreProvider({
           urgent: false,
           issue: "",
           history: ["Order received · Portal"],
+          createdAt: new Date().toISOString(),
         });
+        pushDemoNotification(db, "order_submitted", userEmail, `Order NB-${id} submitted`);
       });
       return true;
     },
@@ -1232,6 +1374,7 @@ export function StoreProvider({
         }
         const slot = db.clients.reduce((max, client) => Math.max(max, client.slot ?? 0), -1) + 1;
         db.clients.push({
+          id: `demo-client-${Date.now()}-${slot}`,
           slot,
           accountNumber: `NB-${String(slot).padStart(5, "0")}`,
           name: org,
@@ -1349,7 +1492,13 @@ export function StoreProvider({
         const value = {
           clientId,
           name: input.name.trim(),
+          label: input.label?.trim() || undefined,
           address: input.address?.trim() || undefined,
+          street: input.street?.trim() || undefined,
+          suite: input.suite?.trim() || undefined,
+          city: input.city?.trim() || undefined,
+          state: input.state?.trim() || undefined,
+          zip: input.zip?.trim() || undefined,
           phone: input.phone?.trim() || undefined,
           contact: input.contact?.trim() || undefined,
           notes: input.notes?.trim() || undefined,
@@ -1498,6 +1647,8 @@ export function StoreProvider({
         : (mutateLocal((db) => {
             const member = db.staff?.find((m) => m.id === userId);
             if (member) member.status = status;
+            const orgUser = db.orgUsers?.find((u) => u.id === userId);
+            if (orgUser) orgUser.status = status;
           }), true);
       if (ok) pushToast(`Account status updated to ${status}.`, "success");
       return ok;
@@ -1621,10 +1772,34 @@ export function StoreProvider({
   const inviteClientUser = useCallback(
     async (input: { email: string; organizationId: string; role: Role; displayName?: string }): Promise<InviteResult> => {
       if (!SERVER_MODE) {
-        const message = "Organization invitations aren't available yet. Ask your administrator to finish workspace setup.";
-        setNotice(message);
-        pushToast(message, "error");
-        return { ok: false, emailSent: false };
+        const email = input.email.trim().toLowerCase();
+        const org = dbRef.current.clients.find((c) => c.id === input.organizationId);
+        if (!org) {
+          setNotice("Choose an organization.");
+          pushToast("Choose an organization.", "error");
+          return { ok: false, emailSent: false };
+        }
+        mutateLocal((db) => {
+          db.orgUsers = db.orgUsers ?? [];
+          const existing = db.orgUsers.find((u) => u.email.toLowerCase() === email);
+          if (existing) {
+            existing.role = input.role;
+            existing.organizationId = input.organizationId;
+            existing.displayName = input.displayName || existing.displayName;
+          } else {
+            db.orgUsers.push({
+              id: `demo-client-${Date.now()}`,
+              email,
+              role: input.role,
+              status: "pending",
+              displayName: input.displayName || email,
+              organizationId: input.organizationId,
+            });
+          }
+          pushDemoNotification(db, "client_invitation", email, `Invitation to ${org.name} on NB Courier`);
+        });
+        pushToast("Organization user invitation created.", "success");
+        return { ok: true, emailSent: false };
       }
       setBusy((count) => count + 1);
       try {
@@ -1668,6 +1843,8 @@ export function StoreProvider({
         : (mutateLocal((db) => {
             const member = db.orgUsers?.find((u) => u.id === userId);
             if (member) { member.role = role; member.status = status; }
+            const staffMember = db.staff?.find((m) => m.id === userId);
+            if (staffMember) { staffMember.role = role; staffMember.status = status; }
           }), true);
       if (ok) pushToast("Organization access updated.", "success");
       return ok;
@@ -1700,6 +1877,91 @@ export function StoreProvider({
       return true;
     },
     [call, mutateLocal, pushToast]
+  );
+
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<boolean> => {
+      const target = email.trim().toLowerCase();
+      if (!target) return false;
+      if (!SERVER_MODE) {
+        mutateLocal((db) => {
+          db.emailMessages = db.emailMessages ?? [];
+          db.emailMessages.unshift({
+            id: `msg-${Date.now()}`,
+            createdAt: new Date().toISOString(),
+            purpose: "password_reset",
+            recipient: target,
+            subject: "Reset your NB Courier password",
+            status: "skipped",
+            channel: "email",
+            error: "Demo mode — email delivery is simulated.",
+            attempts: 1,
+          });
+        });
+        pushToast("Password-reset link simulated in demo mode.", "info");
+        return true;
+      }
+      try {
+        const r = await fetch("/api/email/password-reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: target }),
+        });
+        const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!r.ok || j.error) {
+          const message = j.error || "Could not send the password-reset email.";
+          pushToast(message, "error");
+          return false;
+        }
+        pushToast("Password-reset link sent.", "success");
+        await refresh();
+        return true;
+      } catch {
+        pushToast("Network error sending the password-reset email.", "error");
+        return false;
+      }
+    },
+    [mutateLocal, pushToast, refresh]
+  );
+
+  const retryEmailMessage = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      if (!SERVER_MODE) {
+        mutateLocal((db) => {
+          const message = (db.emailMessages ?? []).find((item) => item.id === messageId);
+          if (!message) return;
+          message.status = "success";
+          message.attempts = (message.attempts ?? 0) + 1;
+          message.sentAt = new Date().toISOString();
+          message.lastAttemptAt = new Date().toISOString();
+          message.error = undefined;
+        });
+        pushToast("Email retried (demo mode).", "success");
+        return true;
+      }
+      setBusy((count) => count + 1);
+      try {
+        const res = await fetch("/api/admin/email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: messageId }),
+        });
+        const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; skipped?: boolean };
+        const ok = !!json.ok;
+        pushToast(
+          ok ? "Email resent." : json.skipped ? "Email sending isn't configured." : json.error || "Could not resend the email.",
+          ok ? "success" : "error"
+        );
+        await refresh();
+        return ok;
+      } catch {
+        pushToast("Network error resending the email.", "error");
+        return false;
+      } finally {
+        setBusy((count) => Math.max(0, count - 1));
+      }
+    },
+    [mutateLocal, pushToast, refresh]
   );
 
   const setFinancial = useCallback(
@@ -1903,6 +2165,9 @@ export function StoreProvider({
       generateInvoice,
       finalizeInvoice,
       adjustInvoice,
+      submitOrder,
+      sendPasswordReset,
+      retryEmailMessage,
       submitRequest,
       quickOrder,
       setDriverOnline,
@@ -1936,7 +2201,7 @@ export function StoreProvider({
       db, role, accountType, accountStatus, organizationId, driverIdx, clientIndex, userEmail, displayName, tab, filter,
       activeOrder, ready, notice, dismissNotice, busy, toasts, pushToast, dismissToast, refresh, assignDriver, sendInstruction,
       ackInstruction, resolveCase, reviewProof, confirmPickup, captureProof,
-      requestAssistance, deleteOrder, updateOrder, recordWaiting, generateInvoice, finalizeInvoice, adjustInvoice, submitRequest, quickOrder, setDriverOnline, saveReadiness,
+      requestAssistance, deleteOrder, updateOrder, recordWaiting, generateInvoice, finalizeInvoice, adjustInvoice, submitOrder, sendPasswordReset, retryEmailMessage, submitRequest, quickOrder, setDriverOnline, saveReadiness,
       setClientActive, saveTerms, addClient, reviewOrganization, setClientStatus, updateClientDetails, saveClientLocation, saveClientDepartment, uploadContractDocument, contractDocumentUrl, setProfileStatus, addStaffMember, updateStaffMember, inviteClientUser, manageOrgUser, updateClientUser, setFinancial, setReminderInterval,
       sendTeamMessage, markTeamRead, setTeamFilter, toggleSavedBenefit,
       saveReviewNote, resetDemo,

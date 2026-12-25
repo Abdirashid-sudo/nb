@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { can } from "@/lib/auth";
-import type { AccountStatus, Client, ClientEventAction, Role, StaffMember } from "@/lib/types";
+import { locationAddress, type AccountStatus, type Client, type ClientEventAction, type Role, type StaffMember } from "@/lib/types";
 import { DEALS, STAFF, TESTS, WINTER_EXAMPLE, money, sum } from "@/lib/seed";
 import { Avatar, Badge, Card, EmptyState, SectionHeader, StatusBadge } from "./ui";
 import { ReadinessEditor } from "./Driver";
@@ -11,6 +11,7 @@ import { Modal } from "./AdminDialogs";
 import {
   EMPTY_CLIENT_DETAILS,
   EMPTY_STAFF_DETAILS,
+  US_STATES,
   clientDetailsError,
   normalizeClientDetails,
   normalizeStaffDetails,
@@ -19,23 +20,78 @@ import {
   type StaffDetails,
 } from "@/lib/account-fields";
 
+const OPEN_FINANCIAL_STATUSES = ["Unassigned", "Assigned", "In transit", "Pending review"];
+
 export function Financials() {
   const { db, role, driverIdx, serverMode } = useStore();
+  const [clientFilter, setClientFilter] = useState<string>("all");
+  const [periodStart, setPeriodStart] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
+  });
+  const [periodEnd, setPeriodEnd] = useState(() => new Date().toISOString().slice(0, 10));
   if (!can(role, "financials", db.financial))
     return <Card><h2 className="section-title">Not authorized</h2><p className="section-sub">Order values are restricted to Admin, or Manager when enabled.</p></Card>;
   const isDriver = role === "Driver";
   // Server mode returns the driver's 70% share as the value already.
   const share = isDriver && !serverMode ? 0.7 : 1;
-  const orders = isDriver ? db.orders.filter((o) => o.driver === driverIdx) : db.orders;
-  const open = orders.filter((o) => o.status !== "Delivered");
-  const done = orders.filter((o) => o.status === "Delivered");
+  const allOrders = isDriver ? db.orders.filter((o) => o.driver === driverIdx) : db.orders;
+  // Drafts and cancellations never contribute to financial totals.
+  const submitted = allOrders.filter((o) => o.status !== "Draft" && o.status !== "Cancelled");
+  const inPeriod = (createdAt?: string) => {
+    if (!createdAt) return true;
+    const date = createdAt.slice(0, 10);
+    return date >= periodStart && date <= periodEnd;
+  };
+  const scoped = submitted
+    .filter((o) => clientFilter === "all" || o.account === Number(clientFilter))
+    .filter((o) => inPeriod(o.createdAt));
+  const open = scoped.filter((o) => OPEN_FINANCIAL_STATUSES.includes(o.status));
+  const done = scoped.filter((o) => o.status === "Delivered");
+  const eligible = [...open, ...done];
+  const unassigned = open.filter((o) => o.status === "Unassigned").length;
+  const average = eligible.length ? sum(eligible, (o) => o.value) / eligible.length : 0;
   return (
     <div className="grid gap-4">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <Card>
+        <SectionHeader
+          eyebrow="Reporting period"
+          title="Financial dashboard"
+          sub="Reconciles submitted orders for the selected client and period."
+        />
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <label className="grid gap-1.5 text-sm font-semibold">Client
+            <select className="input" value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
+              <option value="all">All clients</option>
+              {db.clients.map((client, index) => (
+                <option key={client.id ?? client.name} value={index}>{client.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Period start
+            <input className="input" type="date" value={periodStart} onChange={(e) => setPeriodStart(e.target.value)} />
+          </label>
+          <label className="grid gap-1.5 text-sm font-semibold">Period end
+            <input className="input" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
+          </label>
+        </div>
+        <details className="mt-3 rounded-xl bg-sand p-3 text-[12.5px] text-muted">
+          <summary className="cursor-pointer font-bold text-ink">Documented calculation rules</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-4">
+            <li><b className="text-ink">Date basis:</b> the order submission date (createdAt) falls within the selected period; legacy rows without a timestamp are included.</li>
+            <li><b className="text-ink">Eligible orders:</b> submitted orders only — drafts and cancellations are excluded.</li>
+            <li><b className="text-ink">Open Value:</b> Unassigned, Assigned, In transit and Pending review orders. Unassigned orders are included; assigning a driver does not move value.</li>
+            <li><b className="text-ink">Delivered Value:</b> the fee moves here exactly once when status becomes Delivered.</li>
+            <li><b className="text-ink">Average value per stop:</b> total eligible order value ÷ eligible order count ({eligible.length} orders).</li>
+          </ul>
+        </details>
+      </Card>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[
+          ["Open value", money(sum(open, (o) => o.value) * share), `${open.length} stops · ${unassigned} unassigned`],
           ["Delivered value", money(sum(done, (o) => o.value) * share), `${done.length} stops`],
-          ["Open value", money(sum(open, (o) => o.value) * share), `${open.length} stops`],
-          ["Avg / stop", money(orders.length ? sum(orders, (o) => o.value) / orders.length : 0), `${orders.length} total`],
+          ["Avg / stop", money(average * share), `${eligible.length} eligible orders`],
+          ["Unassigned", String(unassigned), "Included in Open value"],
         ].map(([l, v, h]) => (
           <Card key={l} className="!p-4">
             <div className="text-[12px] font-medium text-muted">{l}</div>
@@ -46,31 +102,40 @@ export function Financials() {
       </div>
       <Card className="!p-0 overflow-hidden">
         <div className="p-4 sm:p-5">
-          <SectionHeader eyebrow="Ledger" title={isDriver ? "Driver earnings & mileage" : "Order values"} sub="Customized prices locked at submission" />
+          <SectionHeader eyebrow="Ledger" title={isDriver ? "Driver earnings & mileage" : "Eligible order values"} sub="Drafts and cancellations excluded · customized prices locked at submission" />
         </div>
         <div className="divide-y divide-ink/[0.07]">
-          {orders.map((o) => (
+          {scoped.map((o) => (
             <div key={o.id} className="flex items-center gap-3 px-4 py-3 sm:px-5">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-bold">NB-{o.id} · {o.to}</div>
-                <div className="text-[12.5px] text-muted">{isDriver ? `${o.mi} route miles` : o.cargo}</div>
+                <div className="text-[12.5px] text-muted">
+                  {isDriver ? `${o.mi} route miles` : o.cargo}
+                  {o.createdAt ? ` · ${o.createdAt.slice(0, 10)}` : ""}
+                </div>
               </div>
               <StatusBadge status={o.status} />
               <span className="tnum w-20 text-right text-sm font-bold">{money(o.value * share)}</span>
             </div>
           ))}
-          {orders.length === 0 && <div className="p-4"><EmptyState title="No orders" /></div>}
+          {scoped.length === 0 && <div className="p-4"><EmptyState title="No orders" body="No submitted orders match the selected client and period." /></div>}
         </div>
       </Card>
     </div>
   );
 }
 
-export function Administration({ onAddClient }: { onAddClient?: () => void } = {}) {
+export function Administration({
+  onAddClient,
+  onOpenClientManagement,
+}: {
+  onAddClient?: () => void;
+  onOpenClientManagement?: () => void;
+} = {}) {
   const {
     db, role, setDriverOnline, setFinancial, setReminderInterval,
     setClientStatus, updateClientDetails, setProfileStatus,
-    addStaffMember, updateStaffMember, inviteClientUser, updateClientUser,
+    addStaffMember, updateStaffMember, inviteClientUser, updateClientUser, sendPasswordReset,
   } = useStore();
   const [editing, setEditing] = useState<number | null>(null);
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
@@ -190,13 +255,18 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
       {(role === "Admin" || can(role, "approve-organizations")) && (
         <>
           {role === "Admin" && <StaffInviteForm />}
-          {role === "Admin" && <ClientUserInviteForm organizations={activeOrgs} />}
+          {role === "Admin" && <ClientUserInviteForm organizations={db.clients} />}
           <Card>
             <SectionHeader
               eyebrow="Client organizations"
               title="Registration approvals"
               sub="Approve, reject, suspend or reactivate an organization. Every decision records who acted and why."
-              action={onAddClient ? <button className="btn btn-sm" onClick={onAddClient}>+ Add organization</button> : undefined}
+              action={
+                <div className="flex flex-wrap gap-2">
+                  {onAddClient && <button className="btn btn-sm" onClick={onAddClient}>+ Add organization</button>}
+                  {onOpenClientManagement && <button className="btn btn-sm" onClick={onOpenClientManagement}>Manage clients</button>}
+                </div>
+              }
             />
 
             <div className="mt-3 grid gap-2.5">
@@ -357,6 +427,9 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                   <button className="btn btn-sm" onClick={() => setEditingStaff(m)}>
                     Edit
                   </button>
+                  <button className="btn btn-sm" onClick={() => { void sendPasswordReset(m.email); }}>
+                    Reset password
+                  </button>
                   <button
                     className="btn btn-sm"
                     onClick={() => {
@@ -427,6 +500,9 @@ export function Administration({ onAddClient }: { onAddClient?: () => void } = {
                     />
                     <button className="btn btn-sm" onClick={() => setEditingClientUser(m)}>
                       Edit
+                    </button>
+                    <button className="btn btn-sm" onClick={() => { void sendPasswordReset(m.email); }}>
+                      Reset password
                     </button>
                     {m.organizationId && (
                       <button
@@ -653,7 +729,7 @@ function EditClientUserDialog({
   );
 }
 
-function EditClientDialog({
+export function EditClientDialog({
   client,
   onClose,
   onSubmit,
@@ -681,11 +757,17 @@ function EditClientDialog({
     billingContactEmail: client.billingContactEmail ?? "",
     billingContactPhone: client.billingContactPhone ?? "",
   });
+  const { inviteClientUser, role } = useStore();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteName, setInviteName] = useState("");
+  const [inviteRole, setInviteRole] = useState<Role>("Operational User");
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState("");
   const update = (patch: Partial<ClientDetails>) => setForm((current) => ({ ...current, ...patch }));
   return (
-    <Modal title="Edit organization" sub="Update registration details. Changes are recorded in the audit log." onClose={onClose}>
+    <Modal title="Edit organization" sub="Update registration details and add organization users. Changes are recorded in the audit log." onClose={onClose}>
       <form
         className="grid gap-3"
         onSubmit={async (event) => {
@@ -739,53 +821,118 @@ function EditClientDialog({
           </button>
         </div>
       </form>
+      {client.id && can(role, "manage-staff") && (
+        <div className="mt-4 border-t border-ink/[0.07] pt-4">
+          <div className="label">Add organization user</div>
+          <p className="mt-1 text-[12.5px] text-muted">
+            Invite a new client user by email and assign their role. No separate user record is required first.
+          </p>
+          <form
+            className="mt-2 grid gap-2 sm:grid-cols-2"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setInviteMsg("");
+              setInviteBusy(true);
+              const result = await inviteClientUser({
+                email: inviteEmail.trim(),
+                organizationId: client.id as string,
+                role: inviteRole,
+                displayName: inviteName.trim() || undefined,
+              });
+              setInviteBusy(false);
+              if (result.ok) {
+                setInviteMsg(result.emailSent
+                  ? `Invitation sent to ${inviteEmail.trim()}. It appears as a pending invitation until accepted.`
+                  : `Invitation created for ${inviteEmail.trim()}, but the email could not be sent. Check the notification log.`);
+                setInviteEmail("");
+                setInviteName("");
+              }
+            }}
+          >
+            <label className="grid gap-1 text-[12px] font-semibold">Work email
+              <input className="input !min-h-[38px] text-[13px]" type="email" required value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} placeholder="name@client.org" />
+            </label>
+            <label className="grid gap-1 text-[12px] font-semibold">Display name
+              <input className="input !min-h-[38px] text-[13px]" value={inviteName} onChange={(e) => setInviteName(e.target.value)} placeholder="e.g. Alex Morgan" />
+            </label>
+            <label className="grid gap-1 text-[12px] font-semibold">Role
+              <select className="input !min-h-[38px] text-[13px]" value={inviteRole} onChange={(e) => setInviteRole(e.target.value as Role)}>
+                {CLIENT_USER_ROLES.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </label>
+            <div className="flex items-end">
+              <button className="btn btn-sm btn-primary w-full" type="submit" disabled={inviteBusy}>
+                {inviteBusy ? "Inviting…" : "Invite user"}
+              </button>
+            </div>
+            {inviteMsg && (
+              <p role="status" className="text-[12px] font-medium text-emerald-800 sm:col-span-2">{inviteMsg}</p>
+            )}
+          </form>
+        </div>
+      )}
     </Modal>
   );
 }
 
 
 function EmailDelivery() {
-  const { db, refresh, pushToast } = useStore();
-  const messages = (db.emailMessages ?? []).slice(0, 40);
+  const { db, retryEmailMessage } = useStore();
+  const [filter, setFilter] = useState<"all" | "failed" | "password_reset">("all");
+  const allMessages = db.emailMessages ?? [];
+  const messages = allMessages
+    .filter((message) => filter === "all"
+      ? true
+      : filter === "failed"
+        ? message.status === "failed" || message.status === "skipped" || message.status === "queued"
+        : message.purpose === "password_reset")
+    .slice(0, 40);
   const [busyId, setBusyId] = useState<string | null>(null);
   return (
     <Card>
       <SectionHeader
         eyebrow="Notifications"
         title="Email delivery"
-        sub="Every notification is logged with its delivery status. Failed messages can be retried."
+        sub="Recipient, event, time and latest delivery status for every account email. Failed or skipped messages can be retried."
+        action={
+          <div className="flex gap-1.5">
+            {([["all", "All"], ["failed", "Needs retry"], ["password_reset", "Password resets"]] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={`btn btn-sm ${filter === value ? "btn-primary" : ""}`}
+                onClick={() => setFilter(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        }
       />
       <div className="mt-3 grid gap-2">
         {messages.map((message) => (
           <div key={message.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-3 text-[12.5px]">
             <div className="min-w-0 flex-1">
               <div className="truncate font-semibold">{message.subject}</div>
-              <div className="truncate text-muted">{message.purpose} · {message.recipient} · {message.attempts} attempt{message.attempts === 1 ? "" : "s"}</div>
+              <div className="truncate text-muted">
+                {message.purpose} · {message.channel || "email"} → {message.recipient} · {message.attempts} attempt{message.attempts === 1 ? "" : "s"}
+                {message.createdAt ? ` · ${new Date(message.createdAt).toLocaleString()}` : ""}
+              </div>
+              {message.sentAt && <div className="truncate text-emerald-700">Sent {new Date(message.sentAt).toLocaleString()}</div>}
+              {message.deliveredAt && <div className="truncate text-emerald-700">Confirmed delivery {new Date(message.deliveredAt).toLocaleString()}</div>}
               {message.error && <div className="truncate text-red-700">{message.error}</div>}
             </div>
-            <Badge tone={message.status === "success" ? "green" : message.status === "failed" ? "red" : message.status === "skipped" ? "amber" : "gray"}>
-              {message.status}
+            <Badge tone={message.status === "success" || message.status === "delivered" ? "green" : message.status === "failed" ? "red" : message.status === "skipped" ? "amber" : "gray"}>
+              {message.status === "success" ? "sent" : message.status === "delivered" ? "delivered" : message.status}
             </Badge>
-            {(message.status === "failed" || message.status === "skipped") && (
+            {(message.status === "failed" || message.status === "skipped" || message.status === "queued") && (
               <button
                 className="btn btn-sm"
                 disabled={busyId === message.id}
                 onClick={async () => {
                   setBusyId(message.id);
-                  try {
-                    const res = await fetch("/api/admin/email", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ id: message.id }),
-                    });
-                    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-                    pushToast(json.ok ? "Email resent." : json.error || "Could not resend the email.", json.ok ? "success" : "error");
-                    await refresh();
-                  } catch {
-                    pushToast("Network error resending the email.", "error");
-                  } finally {
-                    setBusyId(null);
-                  }
+                  await retryEmailMessage(message.id);
+                  setBusyId(null);
                 }}
               >
                 {busyId === message.id ? "Retrying…" : "Retry"}
@@ -988,9 +1135,13 @@ function StaffEditForm({ member, onDone }: { member: StaffMember; onDone: () => 
 
 const CLIENT_ROLE_OPTIONS: Role[] = ["Account Manager", "Account Supervisor", "Operational User"];
 
-function ClientUserInviteForm({ organizations }: { organizations: { id?: string; name: string }[] }) {
+function ClientUserInviteForm({ organizations }: { organizations: { id?: string; name: string; status?: AccountStatus; active?: boolean }[] }) {
   const { inviteClientUser } = useStore();
-  const withIds = organizations.filter((o): o is { id: string; name: string } => !!o.id);
+  const withIds = organizations.filter((o): o is { id: string; name: string } => {
+    if (!o.id) return false;
+    const status = o.status ?? (o.active ? "active" : "pending");
+    return status === "active" || status === "pending";
+  });
   const [organizationId, setOrganizationId] = useState(withIds[0]?.id ?? "");
   const selectedOrgId = withIds.some((o) => o.id === organizationId) ? organizationId : withIds[0]?.id ?? "";
   const [email, setEmail] = useState("");
@@ -1327,7 +1478,20 @@ function ClientLocationsDialog({
   const { db, saveClientLocation, saveClientDepartment } = useStore();
   const locations = (db.clientLocations ?? []).filter((location) => location.clientId === clientKey);
   const departments = (db.clientDepartments ?? []).filter((department) => department.clientId === clientKey);
-  const [loc, setLoc] = useState({ id: "", name: "", address: "", phone: "", contact: "", notes: "" });
+  const [loc, setLoc] = useState({
+    id: "",
+    name: "",
+    label: "",
+    street: "",
+    suite: "",
+    city: "",
+    state: "",
+    zip: "",
+    address: "",
+    phone: "",
+    contact: "",
+    notes: "",
+  });
   const [dept, setDept] = useState({ id: "", name: "", contactName: "", contactEmail: "", phone: "", notes: "" });
   const [busy, setBusy] = useState(false);
 
@@ -1340,16 +1504,16 @@ function ClientLocationsDialog({
             <div key={location.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-ink/10 p-2.5 text-[12.5px]">
               <div className="min-w-0 flex-1">
                 <div className="truncate font-semibold">{location.name}</div>
-                <div className="truncate text-muted">{[location.address, location.contact, location.phone].filter(Boolean).join(" · ") || "No details"}</div>
+                <div className="truncate text-muted">{locationAddress(location) || "No address"}{location.label ? ` · ${location.label}` : ""}{location.contact ? ` · ${location.contact}` : ""}{location.phone ? ` · ${location.phone}` : ""}</div>
               </div>
               <Badge tone={location.active ? "green" : "red"}>{location.active ? "active" : "inactive"}</Badge>
-              <button className="btn btn-sm" onClick={() => setLoc({ id: location.id, name: location.name, address: location.address ?? "", phone: location.phone ?? "", contact: location.contact ?? "", notes: location.notes ?? "" })}>Edit</button>
+              <button className="btn btn-sm" onClick={() => setLoc({ id: location.id, name: location.name, label: location.label ?? "", street: location.street ?? "", suite: location.suite ?? "", city: location.city ?? "", state: location.state ?? "", zip: location.zip ?? "", address: location.address ?? "", phone: location.phone ?? "", contact: location.contact ?? "", notes: location.notes ?? "" })}>Edit</button>
               <button
                 className="btn btn-sm"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  await saveClientLocation(index, { id: location.id, name: location.name, address: location.address, phone: location.phone, contact: location.contact, notes: location.notes, active: !location.active });
+                  await saveClientLocation(index, { id: location.id, name: location.name, label: location.label, street: location.street, suite: location.suite, city: location.city, state: location.state, zip: location.zip, address: location.address, phone: location.phone, contact: location.contact, notes: location.notes, active: !location.active });
                   setBusy(false);
                 }}
               >
@@ -1364,14 +1528,22 @@ function ClientLocationsDialog({
               event.preventDefault();
               if (!loc.name.trim()) return;
               setBusy(true);
-              const ok = await saveClientLocation(index, { id: loc.id || undefined, name: loc.name, address: loc.address, phone: loc.phone, contact: loc.contact, notes: loc.notes, active: true });
+              const ok = await saveClientLocation(index, { ...loc, id: loc.id || undefined, active: true });
               setBusy(false);
-              if (ok) setLoc({ id: "", name: "", address: "", phone: "", contact: "", notes: "" });
+              if (ok) setLoc({ id: "", name: "", label: "", street: "", suite: "", city: "", state: "", zip: "", address: "", phone: "", contact: "", notes: "" });
             }}
           >
             <div className="grid gap-2 sm:grid-cols-2">
-              <input className="input !min-h-[38px] text-[13px]" required placeholder="Location name" value={loc.name} onChange={(e) => setLoc({ ...loc, name: e.target.value })} />
-              <input className="input !min-h-[38px] text-[13px]" placeholder="Address" value={loc.address} onChange={(e) => setLoc({ ...loc, address: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" required placeholder="Site / location name" value={loc.name} onChange={(e) => setLoc({ ...loc, name: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Address label (e.g. Receiving)" value={loc.label} onChange={(e) => setLoc({ ...loc, label: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px] sm:col-span-2" required placeholder="Street address" value={loc.street} onChange={(e) => setLoc({ ...loc, street: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" placeholder="Suite / building" value={loc.suite} onChange={(e) => setLoc({ ...loc, suite: e.target.value })} />
+              <input className="input !min-h-[38px] text-[13px]" required placeholder="City" value={loc.city} onChange={(e) => setLoc({ ...loc, city: e.target.value })} />
+              <select className="input !min-h-[38px] text-[13px]" required value={loc.state} onChange={(e) => setLoc({ ...loc, state: e.target.value })}>
+                <option value="">Select a state</option>
+                {US_STATES.map((state) => <option key={state.code} value={state.code}>{state.name}</option>)}
+              </select>
+              <input className="input !min-h-[38px] text-[13px]" required placeholder="ZIP code" value={loc.zip} onChange={(e) => setLoc({ ...loc, zip: e.target.value })} />
               <input className="input !min-h-[38px] text-[13px]" placeholder="Contact" value={loc.contact} onChange={(e) => setLoc({ ...loc, contact: e.target.value })} />
               <input className="input !min-h-[38px] text-[13px]" placeholder="Phone" value={loc.phone} onChange={(e) => setLoc({ ...loc, phone: e.target.value })} />
             </div>

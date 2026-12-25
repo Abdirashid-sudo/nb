@@ -162,8 +162,26 @@ export async function POST(req: Request) {
           role,
           displayName: displayName || undefined,
           actionLink: link.url,
+          track: {
+            sb,
+            purpose: "staff_invitation",
+            entityType: "profile",
+            entityId: link.userId ?? null,
+          },
         })
-      : { ok: false, skipped: true as const };
+      : await (async () => {
+          const { logEmailAttempt } = await import("@/lib/email");
+          await logEmailAttempt(sb, {
+            purpose: "staff_invitation",
+            to: email,
+            subject: "You're invited to the NB Courier workspace",
+            status: "failed",
+            error: link.error ?? "Could not create an invitation link.",
+            entityType: "profile",
+            entityId: link.userId ?? null,
+          });
+          return { ok: false, skipped: true as const };
+        })();
 
     await audit(sb, ctx, req, {
       action: "staff.invited",

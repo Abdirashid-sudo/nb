@@ -151,7 +151,7 @@ export function ManageContract({ index, onTerms }: { index: number; onTerms: (k:
   );
 }
 
-function ContractDocuments({
+export function ContractDocuments({
   index,
   clientKey,
   serviceOptions,

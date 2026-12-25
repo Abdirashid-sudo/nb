@@ -1,11 +1,13 @@
 "use client";
+import { useState } from "react";
 import { useStore } from "@/lib/store";
 import { can } from "@/lib/auth";
 import { queue } from "@/lib/dispatch";
 import { sum, timeOf } from "@/lib/seed";
 import { Avatar, Card, EmptyState, FleetMap, SectionHeader, StatusBadge } from "./ui";
 
-const FILTERS = ["All", "Unassigned", "Assigned", "In transit", "Delivered", "Pending review"] as const;
+const FILTERS = ["All", "Unassigned", "Assigned", "In transit", "Delivered", "Pending review", "Draft"] as const;
+const DATE_FILTERS = ["All dates", "Today", "Last 7 days"] as const;
 
 function dueTone(due: number) {
   const now = 630; // demo clock 10:30
@@ -16,10 +18,19 @@ function dueTone(due: number) {
 }
 
 export function DispatchBoard() {
-  const { db, filter, setFilter, setActiveOrder } = useStore();
-  const orders = db.orders.filter((o) => filter === "All" || o.status === filter);
+  const { db, filter, setFilter, setActiveOrder, submitOrder } = useStore();
+  const [dateFilter, setDateFilter] = useState<(typeof DATE_FILTERS)[number]>("All dates");
+  const inDateRange = (createdAt?: string) => {
+    if (dateFilter === "All dates" || !createdAt) return true;
+    const created = new Date(createdAt);
+    if (Number.isNaN(created.getTime())) return true;
+    if (dateFilter === "Today") return created.toDateString() === new Date().toDateString();
+    return Date.now() - created.getTime() <= 7 * 24 * 60 * 60 * 1000;
+  };
+  const visibleOrders = db.orders.filter((o) => inDateRange(o.createdAt));
+  const orders = visibleOrders.filter((o) => filter === "All" || o.status === filter);
   const counts = Object.fromEntries(
-    FILTERS.map((f) => [f, f === "All" ? db.orders.length : db.orders.filter((o) => o.status === f).length])
+    FILTERS.map((f) => [f, f === "All" ? visibleOrders.length : visibleOrders.filter((o) => o.status === f).length])
   );
 
   return (
@@ -38,7 +49,23 @@ export function DispatchBoard() {
               }
             />
             {/* Filter chips — standard dispatch pattern beats a dropdown */}
-            <div className="mt-3 flex gap-1.5 overflow-x-auto nice-scroll pb-1" role="tablist" aria-label="Filter by status">
+            <div className="mt-3 flex items-center gap-1.5 overflow-x-auto nice-scroll pb-1" role="group" aria-label="Filter by date">
+              {DATE_FILTERS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setDateFilter(option)}
+                  className={`shrink-0 rounded-full px-2.5 py-1.5 text-[12px] font-semibold ring-1 ring-inset transition ${
+                    dateFilter === option
+                      ? "bg-ink text-white ring-ink"
+                      : "bg-white text-muted ring-ink/10 hover:ring-ink/25"
+                  }`}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 flex gap-1.5 overflow-x-auto nice-scroll pb-1" role="tablist" aria-label="Filter by status">
               {FILTERS.map((f) => (
                 <button
                   key={f}
@@ -87,7 +114,10 @@ export function DispatchBoard() {
                     </td>
                     <td className={`px-2 py-3 text-right text-[13px] ${dueTone(o.due)}`}>{timeOf(o.due)}</td>
                     <td className="px-4 py-3 text-right">
-                      <button className="btn btn-sm" onClick={() => setActiveOrder(o.id)}>Open →</button>
+                      {o.status === "Draft" ? (
+                        <button className="btn btn-sm btn-primary" onClick={() => { void submitOrder(o.id); }}>Submit</button>
+                      ) : null}
+                      <button className="btn btn-sm ml-1" onClick={() => setActiveOrder(o.id)}>Open →</button>
                     </td>
                   </tr>
                 ))}
@@ -114,6 +144,12 @@ export function DispatchBoard() {
                   <span className="truncate">NB-{o.id} · {o.cargo}</span>
                   <span className={`shrink-0 ${dueTone(o.due)}`}>{timeOf(o.due)}</span>
                 </div>
+                {o.status === "Draft" && (
+                  <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-ink/[0.07] pt-1.5">
+                    <span className="text-[11.5px] font-semibold text-amber-800">Draft — not submitted</span>
+                    <span className="btn btn-sm btn-primary !min-h-[32px]" role="button">Submit</span>
+                  </div>
+                )}
               </button>
             ))}
             {orders.length === 0 && <EmptyState title="No orders in this view" />}

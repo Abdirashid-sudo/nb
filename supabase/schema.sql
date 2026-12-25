@@ -3026,3 +3026,511 @@ begin
   return jsonb_build_object('ok', true, 'id', v_id);
 end;
 $$;
+
+-- =====================================================================
+-- 10) UAT fixes: email tracking, organization invitations, order address
+--     snapshots, drafts, client locations, invoice due dates and billing
+--     duplicate protection. Safe to re-run.
+-- =====================================================================
+
+alter table public.orders add column if not exists from_address text;
+alter table public.orders add column if not exists to_address text;
+alter table public.orders add column if not exists from_address_label text;
+alter table public.orders add column if not exists to_address_label text;
+alter table public.orders add column if not exists from_location_id text;
+alter table public.orders add column if not exists to_location_id text;
+alter table public.orders add column if not exists from_custom_address boolean not null default false;
+alter table public.orders add column if not exists to_custom_address boolean not null default false;
+alter table public.orders add column if not exists delivered_at timestamptz;
+
+alter table public.invoices add column if not exists due_date date;
+alter table public.invoices add column if not exists published_at timestamptz;
+
+alter table public.email_messages add column if not exists channel text not null default 'email';
+alter table public.email_messages add column if not exists provider_id text;
+alter table public.email_messages add column if not exists delivered_at timestamptz;
+
+alter table public.client_locations add column if not exists label text;
+alter table public.client_locations add column if not exists street text;
+alter table public.client_locations add column if not exists suite text;
+alter table public.client_locations add column if not exists city text;
+alter table public.client_locations add column if not exists state text;
+alter table public.client_locations add column if not exists zip text;
+
+-- Correct the distance matrix typo (Valley hospital -> Central lab) and allow
+-- saved client sites outside the demo matrix to be priced consistently.
+create or replace function public.site_miles(p_from text, p_to text)
+returns integer language plpgsql immutable set search_path = public as $$
+declare
+  v_from integer;
+  v_to integer;
+  matrix integer[][] := '{{0,12,20,25},{12,0,11,17},{20,11,0,8},{25,17,8,0}}';
+begin
+  if p_from = p_to then return 0; end if;
+  v_from := case p_from
+    when 'Main depot' then 0 when 'North clinic' then 1
+    when 'Valley hospital' then 2 when 'Central lab' then 3 else null end;
+  v_to := case p_to
+    when 'Main depot' then 0 when 'North clinic' then 1
+    when 'Valley hospital' then 2 when 'Central lab' then 3 else null end;
+  if v_from is null or v_to is null then return 10; end if;
+  return matrix[v_from + 1][v_to + 1];
+end;
+$$;
+
+-- Organization invitations must create the profile for a brand-new Auth
+-- user instead of failing with "User not found". Existing users keep their
+-- status; new pending invitations can accept from /set-password.
+drop function if exists public.assign_organization_user(uuid, uuid, text);
+create or replace function public.assign_organization_user(
+  p_user_id uuid,
+  p_organization_id uuid,
+  p_role text,
+  p_display_name text default ''
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_slot integer;
+  v_status text;
+  v_email text;
+  v_old public.profiles%rowtype;
+begin
+  if not public.has_permission('manage-staff') then raise exception 'forbidden'; end if;
+  if p_role not in ('Account Manager', 'Account Supervisor', 'Operational User') then
+    raise exception 'bad_request:Invalid client role';
+  end if;
+  select slot, status into v_slot, v_status from public.clients where id = p_organization_id;
+  if not found then raise exception 'not_found:Organization not found'; end if;
+  if v_status not in ('active', 'pending') then
+    raise exception 'bad_request:Organization is not active';
+  end if;
+  select email into v_email from auth.users where id = p_user_id;
+  if v_email is null then raise exception 'not_found:User not found'; end if;
+  select * into v_old from public.profiles where id = p_user_id;
+  insert into public.profiles
+    (id, email, role, account_type, status, organization_id, client_idx, display_name)
+    values (
+      p_user_id, v_email, p_role::user_role, 'client', 'pending',
+      p_organization_id, v_slot, nullif(btrim(coalesce(p_display_name, '')), '')
+    )
+  on conflict (id) do update set
+    email = coalesce(nullif(profiles.email, ''), excluded.email),
+    role = excluded.role,
+    account_type = 'client',
+    status = case
+      when profiles.account_type = 'staff' then 'pending'
+      when profiles.status = 'active' then 'active'
+      when profiles.status = 'pending' then 'pending'
+      else profiles.status
+    end,
+    organization_id = excluded.organization_id,
+    client_idx = v_slot,
+    driver_idx = null,
+    display_name = coalesce(nullif(excluded.display_name, ''), profiles.display_name);
+  return jsonb_build_object(
+    'ok', true,
+    'status', case when v_old.id is null then 'pending' else v_old.status end
+  );
+end;
+$$;
+grant execute on function public.assign_organization_user(uuid, uuid, text, text) to authenticated;
+
+create or replace function public.accept_invitation()
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'not_signed_in'; end if;
+  update public.profiles
+    set status = 'active'
+    where id = auth.uid() and account_type = 'client' and status = 'pending';
+  return jsonb_build_object('ok', true);
+end;
+$$;
+grant execute on function public.accept_invitation() to authenticated;
+
+-- Re-submit a saved draft from either the client portal or dispatch.
+create or replace function public.submit_order(p_order_id bigint)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_role text := public.my_role();
+  v_ord public.orders%rowtype;
+  v_mine boolean;
+begin
+  if v_role is null then raise exception 'not_signed_in'; end if;
+  select * into v_ord from public.orders where id = p_order_id for update;
+  if not found then raise exception 'not_found:Order not found'; end if;
+  if v_ord.status <> 'Draft' then raise exception 'conflict:Order is not a draft'; end if;
+  v_mine := v_role in ('Dispatcher', 'Manager', 'Admin')
+    or v_ord.organization_id = public.my_organization_id()
+    or v_ord.account_slot = public.my_client_slot();
+  if not v_mine then raise exception 'forbidden'; end if;
+  update public.orders set status = 'Unassigned' where id = p_order_id;
+  insert into public.order_events (order_id, actor, event)
+    values (p_order_id, v_role, 'Order submitted');
+  return jsonb_build_object('ok', true, 'status', 'Unassigned');
+end;
+$$;
+grant execute on function public.submit_order(bigint) to authenticated;
+
+-- Client request v2: persists pickup/drop-off address snapshots, supports
+-- custom addresses, arbitrary saved site names and draft submission status.
+drop function if exists public.create_request(integer, text, text, jsonb, text, text, text, text, numeric, integer, boolean, jsonb, jsonb, uuid, integer);
+create or replace function public.create_request(
+  p_account_slot integer, p_service text, p_origin text, p_stops jsonb,
+  p_contents text, p_contact text, p_phone text, p_instructions text,
+  p_weight numeric, p_due integer, p_cool boolean,
+  p_pricing jsonb default null,
+  p_snapshot jsonb default null,
+  p_contract_version_id uuid default null,
+  p_pricing_version integer default null,
+  p_pickup jsonb default null,
+  p_status text default 'Unassigned'
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_role text := public.my_role();
+  v_client_id uuid;
+  v_terms record;
+  v_prev text := p_origin;
+  v_stop jsonb;
+  v_dest text;
+  v_qty integer;
+  v_idx integer := 0;
+  v_leg integer;
+  v_bill numeric;
+  v_units numeric;
+  v_factor numeric;
+  v_value numeric;
+  v_base numeric;
+  v_line jsonb;
+  v_breakdown text;
+  v_priced boolean;
+  v_ids bigint[] := '{}';
+  v_first bigint;
+  v_n integer;
+  v_status text := case when p_status = 'Draft' then 'Draft' else 'Unassigned' end;
+  v_from_address text := coalesce(p_pickup ->> 'address', '');
+  v_from_label text := coalesce(p_pickup ->> 'label', '');
+  v_from_location text := coalesce(p_pickup ->> 'locationId', '');
+  v_from_custom boolean := coalesce((p_pickup ->> 'custom')::boolean, false);
+begin
+  if v_role is null then raise exception 'not_signed_in'; end if;
+  select id into v_client_id from public.clients where slot = p_account_slot and active;
+  if not found then raise exception 'bad_request:Unknown or inactive client'; end if;
+  if public.my_client_slot() is not null and p_account_slot <> public.my_client_slot() then
+    raise exception 'forbidden';
+  end if;
+  if not public.has_permission('request-delivery') then
+    raise exception 'forbidden';
+  end if;
+  select * into v_terms from public.client_rates where client_id = v_client_id and service = p_service;
+  if not found then raise exception 'bad_request:Service is not contracted'; end if;
+  v_n := jsonb_array_length(p_stops);
+  if v_n is null or v_n < 1 then raise exception 'bad_request:At least one stop is required'; end if;
+  v_priced := false;
+  if p_pricing is not null and jsonb_typeof(p_pricing) = 'array' then
+    v_priced := jsonb_array_length(p_pricing) = v_n;
+  end if;
+  for v_idx in 0 .. v_n - 1 loop
+    v_stop := p_stops -> v_idx;
+    v_dest := v_stop ->> 'dest';
+    v_qty := coalesce((v_stop ->> 'qty')::integer, 1);
+    if v_qty < 1 then raise exception 'bad_request:Stop quantity must be at least 1'; end if;
+    v_leg := public.site_miles(v_prev, v_dest);
+    if v_leg = 0 then raise exception 'bad_request:Consecutive stops must differ'; end if;
+    if v_priced then
+      v_line := p_pricing -> v_idx;
+      v_bill := coalesce((v_line ->> 'miles')::numeric, v_leg);
+      v_value := coalesce((v_line ->> 'value')::numeric, 0);
+      v_breakdown := coalesce(v_line ->> 'breakdown', '');
+    else
+      if v_terms.basis = 'Previous stop' then v_bill := v_leg;
+      else v_bill := public.site_miles(p_origin, v_dest); end if;
+      if v_terms.units = 'Per trip' then v_units := 1;
+      else v_units := least(v_qty, v_terms.tier) + greatest(v_qty - v_terms.tier, 0) * (1 - v_terms.discount / 100); end if;
+      if v_terms.return_mode = 'Round trip' then v_factor := 2;
+      elsif v_terms.return_mode = 'Mileage premium' then v_factor := 1 + v_terms.premium / 100;
+      else v_factor := 1; end if;
+      if v_idx = 0 then v_base := v_terms.base; else v_base := 0; end if;
+      v_value := round((v_base + v_bill * v_terms.rate * v_factor * v_units) * 100) / 100;
+      v_breakdown := 'Base ' || public.money_fmt(v_base) || ' + ' || v_bill || ' mi × $' || public.num_fmt(v_terms.rate)
+        || '/mi × ' || public.num_fmt(v_factor) || ' return factor × ' || public.num_fmt(v_units)
+        || ' billable units = ' || public.money_fmt(v_value);
+    end if;
+    insert into public.orders (
+      account_slot, organization_id, from_site, to_site, cargo, description, contact, phone,
+      instructions, qty, weight, cool, due_mins, route_mins, route_mi,
+      value, breakdown, driver_slot, status, urgent, issue, failed,
+      contract_version_id, pricing_version, pricing_snapshot,
+      from_address, from_address_label, from_location_id, from_custom_address,
+      to_address, to_address_label, to_location_id, to_custom_address
+    ) values (
+      p_account_slot, v_client_id, v_prev, v_dest, p_service, nullif(p_contents, ''), nullif(p_contact, ''),
+      nullif(p_phone, ''), nullif(p_instructions, ''), v_qty, p_weight, p_cool,
+      p_due, greatest(5, v_leg * 2), v_leg, v_value, v_breakdown,
+      null, v_status, false, '', false,
+      p_contract_version_id, p_pricing_version, p_snapshot,
+      nullif(v_from_address, ''), nullif(v_from_label, ''), nullif(v_from_location, ''), v_from_custom,
+      nullif(coalesce(v_stop ->> 'address', ''), ''), nullif(coalesce(v_stop ->> 'label', ''), ''),
+      nullif(coalesce(v_stop ->> 'locationId', ''), ''), coalesce((v_stop ->> 'custom')::boolean, false)
+    ) returning id into v_first;
+    v_ids := v_ids || v_first;
+    insert into public.order_events (order_id, actor, event)
+      values (v_first, v_role, case when v_status = 'Draft'
+        then 'Draft saved · Stop ' || (v_idx + 1) || ' of ' || v_n
+        else 'Request ' || v_first || ' · Stop ' || (v_idx + 1) || ' of ' || v_n || ' · Contract price recorded' end);
+    v_prev := v_dest;
+  end loop;
+  update public.orders set request_group = v_ids[1] where id = any (v_ids);
+  return jsonb_build_object('ok', true, 'ids', to_jsonb(v_ids));
+end;
+$$;
+grant execute on function public.create_request(integer, text, text, jsonb, text, text, text, text, numeric, integer, boolean, jsonb, jsonb, uuid, integer, jsonb, text) to authenticated;
+
+-- Retry/status tracking includes provider id and confirmed delivery.
+drop function if exists public.update_email_message(uuid, text, text, boolean);
+create or replace function public.update_email_message(
+  p_id uuid,
+  p_status text,
+  p_error text default null,
+  p_attempted boolean default false,
+  p_provider_id text default null
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+begin
+  if p_status not in ('queued', 'success', 'delivered', 'failed', 'skipped') then
+    raise exception 'bad_request:Unknown email status';
+  end if;
+  update public.email_messages set
+    status = p_status,
+    error = nullif(btrim(coalesce(p_error, '')), ''),
+    sent_at = case when p_status in ('success', 'delivered') then coalesce(sent_at, now()) else sent_at end,
+    delivered_at = case when p_status = 'delivered' then now() else delivered_at end,
+    provider_id = coalesce(nullif(btrim(coalesce(p_provider_id, '')), ''), provider_id),
+    attempts = attempts + case when p_attempted then 1 else 0 end,
+    last_attempt_at = case when p_attempted then now() else last_attempt_at end
+    where id = p_id;
+  if not found then raise exception 'not_found:Email message not found'; end if;
+  return jsonb_build_object('ok', true);
+end;
+$$;
+grant execute on function public.update_email_message(uuid, text, text, boolean, text) to anon, authenticated;
+
+-- Structured client location addresses.
+drop function if exists public.upsert_client_location(uuid, uuid, text, text, text, text, text, boolean);
+create or replace function public.upsert_client_location(
+  p_client_id uuid,
+  p_id uuid,
+  p_name text,
+  p_address text default '',
+  p_phone text default '',
+  p_contact text default '',
+  p_notes text default '',
+  p_active boolean default true,
+  p_label text default '',
+  p_street text default '',
+  p_suite text default '',
+  p_city text default '',
+  p_state text default '',
+  p_zip text default ''
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare v_id uuid;
+begin
+  if not public.has_permission('approve-organizations') then raise exception 'forbidden'; end if;
+  if btrim(coalesce(p_name, '')) = '' then raise exception 'bad_request:A location name is required'; end if;
+  if p_id is null then
+    insert into public.client_locations
+      (client_id, name, label, address, street, suite, city, state, zip, phone, contact, notes, active)
+      values (p_client_id, btrim(p_name), nullif(btrim(coalesce(p_label, '')), ''),
+        nullif(btrim(coalesce(p_address, '')), ''), nullif(btrim(coalesce(p_street, '')), ''),
+        nullif(btrim(coalesce(p_suite, '')), ''), nullif(btrim(coalesce(p_city, '')), ''),
+        nullif(btrim(coalesce(p_state, '')), ''), nullif(btrim(coalesce(p_zip, '')), ''),
+        nullif(btrim(coalesce(p_phone, '')), ''), nullif(btrim(coalesce(p_contact, '')), ''),
+        nullif(btrim(coalesce(p_notes, '')), ''), coalesce(p_active, true))
+      returning id into v_id;
+  else
+    update public.client_locations set
+      name = btrim(p_name),
+      label = nullif(btrim(coalesce(p_label, '')), ''),
+      address = nullif(btrim(coalesce(p_address, '')), ''),
+      street = nullif(btrim(coalesce(p_street, '')), ''),
+      suite = nullif(btrim(coalesce(p_suite, '')), ''),
+      city = nullif(btrim(coalesce(p_city, '')), ''),
+      state = nullif(btrim(coalesce(p_state, '')), ''),
+      zip = nullif(btrim(coalesce(p_zip, '')), ''),
+      phone = nullif(btrim(coalesce(p_phone, '')), ''),
+      contact = nullif(btrim(coalesce(p_contact, '')), ''),
+      notes = nullif(btrim(coalesce(p_notes, '')), ''),
+      active = coalesce(p_active, true),
+      updated_at = now()
+      where id = p_id and client_id = p_client_id
+      returning id into v_id;
+    if v_id is null then raise exception 'not_found:Location not found'; end if;
+  end if;
+  return jsonb_build_object('ok', true, 'id', v_id);
+end;
+$$;
+grant execute on function public.upsert_client_location(uuid, uuid, text, text, text, text, text, boolean, text, text, text, text, text, text) to authenticated;
+
+drop policy if exists "client locations scoped read" on public.client_locations;
+create policy "client locations scoped read" on public.client_locations for select to authenticated
+  using (
+    public.is_ops()
+    or public.my_role() in ('Admin', 'Manager')
+    or client_id = public.my_org_id_any_status()
+  );
+
+-- Invoice draft v2: due date (net 30 from period end) and duplicate billing
+-- protection across all non-void invoices, including drafts.
+create or replace function public.create_invoice_draft(
+  p_client_id uuid,
+  p_period_start date,
+  p_period_end date,
+  p_lines jsonb,
+  p_notes text default ''
+)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_role text := public.my_role();
+  v_id uuid;
+  v_subtotal numeric := 0;
+  v_count integer := 0;
+  v_existing uuid;
+  v_actor text;
+  v_line jsonb;
+begin
+  if v_role not in ('Manager', 'Admin') then raise exception 'forbidden'; end if;
+  if p_period_end < p_period_start then
+    raise exception 'bad_request:The period end must be on or after the start';
+  end if;
+  if p_lines is null or jsonb_typeof(p_lines) <> 'array' then
+    raise exception 'bad_request:Invoice lines are required';
+  end if;
+  if not exists (select 1 from public.clients where id = p_client_id) then
+    raise exception 'not_found:Organization not found';
+  end if;
+
+  select id into v_existing from public.invoices
+    where client_id = p_client_id and period_start = p_period_start
+      and period_end = p_period_end and status <> 'Void';
+  if v_existing is not null then
+    return jsonb_build_object('ok', true, 'id', v_existing, 'existing', true);
+  end if;
+
+  for v_line in select * from jsonb_array_elements(p_lines) loop
+    if exists (
+      select 1
+        from public.invoice_lines il
+        join public.invoices i on i.id = il.invoice_id
+       where il.order_id = nullif(v_line ->> 'orderId', '')::bigint
+         and i.status <> 'Void'
+    ) then
+      raise exception 'conflict:One or more orders are already billed on another invoice';
+    end if;
+  end loop;
+
+  select coalesce(sum((line ->> 'lineTotal')::numeric), 0), count(*)
+    into v_subtotal, v_count
+    from jsonb_array_elements(p_lines) as line;
+
+  select coalesce(nullif(display_name, ''), email) into v_actor
+    from public.profiles where id = auth.uid();
+
+  insert into public.invoices
+    (client_id, period_start, period_end, status, currency, subtotal, adjustments,
+     total, order_count, notes, due_date, created_by, created_by_name)
+    values (p_client_id, p_period_start, p_period_end, 'Draft', 'USD', v_subtotal, 0,
+      v_subtotal, v_count, nullif(btrim(coalesce(p_notes, '')), ''), p_period_end + 30,
+      auth.uid(), v_actor)
+    returning id into v_id;
+
+  for v_line in select * from jsonb_array_elements(p_lines) loop
+    insert into public.invoice_lines
+      (invoice_id, order_id, service_date, order_number, service, quantity,
+       from_site, to_site, mileage, mileage_basis, mileage_rate, base_fee,
+       mileage_charge, waiting_charge, line_total, snapshot)
+      values (
+        v_id,
+        (v_line ->> 'orderId')::bigint,
+        (v_line ->> 'serviceDate')::date,
+        (v_line ->> 'orderNumber')::bigint,
+        v_line ->> 'service',
+        coalesce((v_line ->> 'quantity')::integer, 1),
+        v_line ->> 'fromSite',
+        v_line ->> 'toSite',
+        coalesce((v_line ->> 'mileage')::numeric, 0),
+        v_line ->> 'mileageBasis',
+        nullif(v_line ->> 'mileageRate', '')::numeric,
+        coalesce((v_line ->> 'baseFee')::numeric, 0),
+        coalesce((v_line ->> 'mileageCharge')::numeric, 0),
+        coalesce((v_line ->> 'waitingCharge')::numeric, 0),
+        coalesce((v_line ->> 'lineTotal')::numeric, 0),
+        v_line -> 'snapshot'
+      );
+  end loop;
+
+  return jsonb_build_object('ok', true, 'id', v_id, 'existing', false, 'subtotal', v_subtotal, 'dueDate', p_period_end + 30);
+end;
+$$;
+
+create or replace function public.finalize_invoice(p_invoice_id uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  v_role text := public.my_role();
+  v_status text;
+  v_conflict integer;
+  v_actor text;
+begin
+  if v_role not in ('Manager', 'Admin') then raise exception 'forbidden'; end if;
+  select status into v_status from public.invoices where id = p_invoice_id;
+  if v_status is null then raise exception 'not_found:Invoice not found'; end if;
+  if v_status = 'Finalized' then raise exception 'conflict:Invoice is already finalized'; end if;
+  if v_status = 'Void' then raise exception 'bad_request:Void invoices cannot be finalized'; end if;
+
+  select count(*) into v_conflict
+    from public.orders o
+    where o.id in (select order_id from public.invoice_lines where invoice_id = p_invoice_id)
+      and o.invoice_id is not null;
+  if v_conflict > 0 then
+    raise exception 'conflict:One or more orders are already billed on another invoice';
+  end if;
+
+  update public.orders
+    set invoice_id = p_invoice_id,
+        delivered_at = coalesce(delivered_at, now())
+    where id in (select order_id from public.invoice_lines where invoice_id = p_invoice_id and order_id is not null);
+
+  select coalesce(nullif(display_name, ''), email) into v_actor
+    from public.profiles where id = auth.uid();
+  update public.invoices set
+    status = 'Finalized',
+    finalized_by = auth.uid(),
+    finalized_by_name = v_actor,
+    finalized_at = now(),
+    published_at = coalesce(published_at, now())
+    where id = p_invoice_id;
+  return jsonb_build_object('ok', true, 'status', 'Finalized');
+end;
+$$;
+
+-- Managers/Admins reviewing Client Management can read client organization
+-- users (Admin uses list_profiles as well; this keeps Manager lists complete).
+create or replace function public.list_organization_users()
+returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', p.id,
+    'email', p.email,
+    'role', p.role::text,
+    'status', p.status,
+    'organization_id', p.organization_id,
+    'display_name', p.display_name
+  ) order by p.email), '[]'::jsonb)
+  from public.profiles p
+  where p.account_type = 'client'
+    and (
+      public.has_permission('manage-staff')
+      or public.has_permission('approve-organizations')
+      or (public.has_permission('view-org') and p.organization_id = public.my_organization_id())
+    )
+$$;
+grant execute on function public.list_organization_users() to authenticated;

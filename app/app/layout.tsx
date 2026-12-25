@@ -139,12 +139,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
 
   // Client organizations must be active before any protected data is shown.
+  let resolvedClientIdx = profile.client_idx ?? null;
   if (profile.account_type === "client" && profile.organization_id) {
     const { data: org } = await sb
       .from("clients")
-      .select("status")
+      .select("status,slot")
       .eq("id", profile.organization_id)
-      .maybeSingle<{ status: AccountStatus }>();
+      .maybeSingle<{ status: AccountStatus; slot: number }>();
 
     if (!org || org.status !== "active") {
       return (
@@ -154,10 +155,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </AccessNotice>
       );
     }
+    if (resolvedClientIdx === null || resolvedClientIdx === undefined) {
+      resolvedClientIdx = org.slot;
+    }
   }
 
   const driverIdx = Math.max(0, profile.driver_idx ?? 0);
-  const clientIdx = Math.max(0, profile.client_idx ?? 0);
+  const clientIdx = Math.max(0, resolvedClientIdx ?? 0);
 
   return (
     <StoreShell

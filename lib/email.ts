@@ -45,6 +45,7 @@ export interface SendResult {
   ok: boolean;
   skipped?: boolean;
   error?: string;
+  providerId?: string;
 }
 
 export interface EmailTracking {
@@ -75,7 +76,7 @@ export async function deliverEmail(options: {
   }
 
   try {
-    const { error } = await r.emails.send({
+    const { data, error } = await r.emails.send({
       from,
       to,
       subject: options.subject,
@@ -87,7 +88,7 @@ export async function deliverEmail(options: {
       console.error(`[email] failed from "${from}" for "${options.subject}"`, error);
       return { ok: false, error: error.message };
     }
-    return { ok: true };
+    return { ok: true, providerId: data?.id };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Email send failed.";
     console.error(`[email] failed from "${from}" for "${options.subject}"`, message);
@@ -137,6 +138,7 @@ export async function sendEmail(options: {
         p_status: result.ok ? "success" : result.skipped ? "skipped" : "failed",
         p_error: result.error ?? null,
         p_attempted: false,
+        p_provider_id: result.providerId ?? null,
       });
     } catch {
       // Ignore log update failures.
@@ -335,6 +337,121 @@ export async function sendClientInvitation(input: {
   });
 }
 
+export async function sendPasswordReset(input: {
+  to: string;
+  actionLink: string;
+  displayName?: string;
+  track?: EmailTracking;
+}): Promise<SendResult> {
+  const greeting = input.displayName ? `Hi ${input.displayName},` : "Hello,";
+  return sendEmail({
+    to: input.to,
+    subject: "Reset your NB Courier password",
+    text: [
+      greeting,
+      "",
+      "We received a request to reset your NB Courier password.",
+      "Use the link below to choose a new password. The link is time-limited.",
+      "",
+      input.actionLink,
+      "",
+      "If you did not request this, you can ignore this message.",
+      "",
+      "NB Courier",
+    ].join("\n"),
+    track: input.track,
+    html: layout(
+      "Reset your password",
+      `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">${escapeHtml(greeting)}</p>
+       <p style="margin:0 0 12px;font-size:14px;line-height:1.6;">We received a request to reset your NB Courier password.</p>
+       <p style="margin:0 0 16px;font-size:14px;line-height:1.6;">Use the button below to choose a new password. The link is time-limited.</p>
+       <p style="margin:0 0 16px;"><a href="${escapeHtml(input.actionLink)}" style="display:inline-block;background:#1d4a45;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px;font-weight:600;">Choose a new password</a></p>
+       <p style="margin:0;font-size:12.5px;color:#5d7169;">If you did not request this, you can ignore this message.</p>`
+    ),
+  });
+}
+
+export async function sendOrderEvent(input: {
+  to: string | string[];
+  event: "order_submitted" | "order_assigned" | "order_picked_up" | "order_delivered";
+  subject: string;
+  orderId: number;
+  detail?: string;
+  track?: EmailTracking;
+}): Promise<SendResult> {
+  const label: Record<typeof input.event, string> = {
+    order_submitted: "Order submitted",
+    order_assigned: "Driver assigned",
+    order_picked_up: "Order picked up",
+    order_delivered: "Order delivered",
+  };
+  const title = label[input.event];
+  const detail = input.detail ?? "";
+  return sendEmail({
+    to: input.to,
+    subject: input.subject,
+    text: [
+      `${title} — NB-${input.orderId}`,
+      detail,
+      "",
+      `View in the portal: ${appUrl}/app`,
+      "",
+      "NB Courier",
+    ].filter(Boolean).join("\n"),
+    track: input.track,
+    html: layout(
+      title,
+      `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;">Order <strong>NB-${input.orderId}</strong> — ${escapeHtml(title)}.</p>
+       ${detail ? `<p style="margin:0 0 12px;font-size:14px;line-height:1.6;color:#43564e;">${escapeHtml(detail)}</p>` : ""}
+       <p style="margin:0;"><a href="${appUrl}/app" style="display:inline-block;background:#1d4a45;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:14px;font-weight:600;">Open portal</a></p>`
+    ),
+  });
+}
+
+/** Record a delivery attempt even when no email could be sent. */
+export async function logEmailAttempt(
+  sb: SupabaseClient,
+  input: {
+    purpose: string;
+    to: string;
+    subject: string;
+    status: "queued" | "success" | "delivered" | "failed" | "skipped";
+    error?: string;
+    clientId?: string | null;
+    entityType?: string;
+    entityId?: string | null;
+    html?: string;
+    text?: string;
+  }
+): Promise<string | null> {
+  try {
+    const { data } = await sb.rpc("create_email_message", {
+      p_purpose: input.purpose,
+      p_recipient: input.to,
+      p_subject: input.subject,
+      p_body_html: input.html ?? null,
+      p_body_text: input.text ?? null,
+      p_reply_to: null,
+      p_client_id: input.clientId ?? null,
+      p_entity_type: input.entityType ?? null,
+      p_entity_id: input.entityId ?? null,
+    });
+    const id = (data as { id?: string } | null)?.id ?? null;
+    if (id) {
+      await sb.rpc("update_email_message", {
+        p_id: id,
+        p_status: input.status,
+        p_error: input.error ?? null,
+        p_attempted: false,
+        p_provider_id: null,
+      });
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}
+
 /** Re-send a stored message (staff retry of a failed notification). */
 export async function resendEmailMessage(
   sb: SupabaseClient,
@@ -347,6 +464,19 @@ export async function resendEmailMessage(
     reply_to?: string | null;
   }
 ): Promise<SendResult> {
+  if (!row.body_html && !row.body_text) {
+    const result = { ok: false, error: "This notification has no stored message content; request a new email from the account." };
+    try {
+      await sb.rpc("update_email_message", {
+        p_id: row.id,
+        p_status: "failed",
+        p_error: result.error,
+        p_attempted: true,
+        p_provider_id: null,
+      });
+    } catch {}
+    return result;
+  }
   const result = await deliverEmail({
     to: row.recipient.split(",").map((value) => value.trim()).filter(Boolean),
     subject: row.subject,
@@ -360,6 +490,7 @@ export async function resendEmailMessage(
       p_status: result.ok ? "success" : result.skipped ? "skipped" : "failed",
       p_error: result.error ?? null,
       p_attempted: true,
+      p_provider_id: result.providerId ?? null,
     });
   } catch {
     // Ignore log update failures.

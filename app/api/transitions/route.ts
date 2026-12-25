@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { audit, rpcErrorResponse, withCaller } from "@/lib/server-state";
+import { notifyOrderEvent } from "@/lib/order-notifications";
 
 const ACTIONS = new Set([
   "pickup", "deliver", "offline_proof", "wrong_address", "camera_failed",
@@ -7,7 +8,7 @@ const ACTIONS = new Set([
 ]);
 
 export async function POST(req: Request) {
-  return withCaller(req, async (sb, _ctx, body) => {
+  return withCaller(req, async (sb, ctx, body) => {
     const orderId = Number(body.orderId);
     const action = String(body.action ?? "");
     if (!Number.isInteger(orderId) || !ACTIONS.has(action)) {
@@ -20,6 +21,17 @@ export async function POST(req: Request) {
       p_loc: String(body.loc ?? ""),
     });
     if (error) return rpcErrorResponse(error);
+    await audit(sb, ctx, req, {
+      action: `order.${action}`,
+      entityType: "order",
+      entityId: orderId,
+      reason: String(body.note ?? ""),
+    });
+    if (action === "pickup") {
+      await notifyOrderEvent(sb, ctx, { orderId, event: "order_picked_up" });
+    } else if (action === "deliver" || action === "approve") {
+      await notifyOrderEvent(sb, ctx, { orderId, event: "order_delivered" });
+    }
     return NextResponse.json({ ok: true });
   });
 }

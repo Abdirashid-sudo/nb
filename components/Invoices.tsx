@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useStore } from "@/lib/store";
 import { money } from "@/lib/seed";
 import type { Invoice } from "@/lib/types";
+import { INVOICE_BILLING_TRIGGER, invoiceEligibility } from "@/lib/invoices";
 import { Badge, Card, EmptyState, SectionHeader } from "./ui";
 
 const iso = (date: Date) => date.toISOString().slice(0, 10);
@@ -45,6 +46,13 @@ export function Invoices() {
   };
 
   const openInvoice = invoices.find((invoice) => invoice.id === openId) ?? null;
+  const eligibility = invoiceEligibility(
+    db.orders,
+    clientIdx,
+    periodStart,
+    periodEnd,
+    db.invoices ?? []
+  );
 
   return (
     <div className="grid gap-4">
@@ -66,7 +74,7 @@ export function Invoices() {
         <SectionHeader
           eyebrow="Billing"
           title="Generate an invoice"
-          sub="Bills delivered, not-yet-invoiced orders in the selected period. Finalizing prevents duplicate billing."
+          sub={`Billing trigger: ${INVOICE_BILLING_TRIGGER}. Bills delivered, not-yet-invoiced orders in the selected period. Finalizing publishes it to the client portal and prevents duplicate billing.`}
         />
         <div className="mt-3 grid gap-3 sm:grid-cols-4">
           <label className="grid gap-1.5 text-sm font-semibold sm:col-span-2">Client
@@ -81,17 +89,51 @@ export function Invoices() {
             <input className="input" type="date" value={periodEnd} onChange={(e) => setPeriodEnd(e.target.value)} />
           </label>
         </div>
-        <button
-          className="btn btn-primary mt-3"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await generateInvoice(clientIdx, periodStart, periodEnd);
-            setBusy(false);
-          }}
-        >
-          {busy ? "Generating…" : "Generate invoice"}
-        </button>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button
+            className="btn btn-primary"
+            disabled={busy || eligibility.eligible.length === 0}
+            onClick={async () => {
+              setBusy(true);
+              await generateInvoice(clientIdx, periodStart, periodEnd);
+              setBusy(false);
+            }}
+          >
+            {busy ? "Generating…" : `Generate invoice (${eligibility.eligible.length} eligible · ${money(eligibility.expectedTotal)})`}
+          </button>
+          {eligibility.eligible.length === 0 && (
+            <span className="text-[12.5px] text-amber-900">No eligible orders for this client and period — see exclusions below.</span>
+          )}
+        </div>
+        <div className="mt-4 grid gap-3 border-t border-ink/[0.07] pt-3 sm:grid-cols-2">
+          <div>
+            <div className="label">Eligible orders ({eligibility.eligible.length})</div>
+            <div className="mt-2 grid gap-1.5">
+              {eligibility.eligible.map((order) => (
+                <div key={order.id} className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-[12.5px] ring-1 ring-emerald-600/15">
+                  <span className="min-w-0 truncate">
+                    <b className="tnum">NB-{order.id}</b> · {order.from} → {order.to}
+                    <span className="text-muted"> · {order.createdAt?.slice(0, 10) ?? "legacy date"}</span>
+                  </span>
+                  <span className="tnum font-bold">{money(order.value)}</span>
+                </div>
+              ))}
+              {eligibility.eligible.length === 0 && <p className="text-[12.5px] text-muted">No orders can be billed in this period.</p>}
+            </div>
+          </div>
+          <div>
+            <div className="label">Excluded orders & reasons ({eligibility.excluded.length})</div>
+            <div className="mt-2 grid gap-1.5">
+              {eligibility.excluded.map(({ order, reason }) => (
+                <div key={order.id} className="rounded-xl bg-sand px-3 py-2 text-[12.5px]">
+                  <div className="truncate font-semibold tnum">NB-{order.id} · {order.to}</div>
+                  <div className="text-muted">{reason}</div>
+                </div>
+              ))}
+              {eligibility.excluded.length === 0 && <p className="text-[12.5px] text-muted">No excluded orders for this client.</p>}
+            </div>
+          </div>
+        </div>
       </Card>
 
       <Card className="!p-0 overflow-hidden">
@@ -161,12 +203,14 @@ export function Invoices() {
               <div className="label">Invoice detail</div>
               <div className="mt-0.5 text-[15px] font-bold">
                 {openInvoice.periodStart} → {openInvoice.periodEnd} · {openInvoice.status}
+                {openInvoice.dueDate ? ` · Due ${openInvoice.dueDate}` : ""}
               </div>
             </div>
             <div className="tnum text-right text-[13px]">
               <div>Subtotal {money(openInvoice.subtotal)}</div>
               <div>Adjustments {money(openInvoice.adjustments)}</div>
               <div className="text-[15px] font-bold">Total {money(openInvoice.total)}</div>
+              {openInvoice.dueDate && <div className="text-[12px] text-muted">Due {openInvoice.dueDate}</div>}
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -238,12 +282,15 @@ function InvoiceRow({
       <div className="flex flex-wrap items-center gap-2">
         <button className="min-w-0 flex-1 text-left" onClick={onToggle} aria-expanded={open}>
           <div className="truncate text-sm font-bold">{invoice.periodStart} → {invoice.periodEnd}</div>
-          <div className="text-[12.5px] text-muted">{invoice.orderCount} orders · {invoice.currency}</div>
+          <div className="text-[12.5px] text-muted">
+            {invoice.orderCount} orders · {invoice.currency}
+            {invoice.dueDate ? ` · due ${invoice.dueDate}` : ""}
+          </div>
         </button>
         <Badge tone={invoice.status === "Finalized" ? "green" : invoice.status === "Void" ? "red" : "amber"}>{invoice.status}</Badge>
         <span className="tnum w-24 text-right text-sm font-bold">{money(invoice.total)}</span>
         {invoice.status === "Draft" && (
-          <button className="btn btn-sm btn-primary" onClick={onFinalize}>Finalize</button>
+          <button className="btn btn-sm btn-primary" onClick={onFinalize}>Finalize &amp; publish</button>
         )}
         <button className="btn btn-sm" onClick={onToggle}>{open ? "Hide" : "View"}</button>
       </div>

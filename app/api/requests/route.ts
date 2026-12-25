@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { audit, rpcErrorResponse, withCaller } from "@/lib/server-state";
 import { mapRateTermsRow } from "@/lib/account-mapping";
 import { buildPricingSnapshot, priceContract, type SnapshotMeta } from "@/lib/pricing";
+import { notifyOrderEvent } from "@/lib/order-notifications";
 
 const RATE_COLUMNS =
   "base,rate,return_mode,premium,basis,units,tier,discount,pricing_model,included_miles," +
@@ -13,15 +14,36 @@ const RATE_COLUMNS =
 
 export async function POST(req: Request) {
   return withCaller(req, async (sb, ctx, body) => {
-    const accountSlot = Number(body.accountIdx);
+    let accountSlot = Number(body.accountSlot ?? body.accountIdx);
+    if (ctx.accountType === "client") {
+      // Client users may only order for their own active organization.
+      accountSlot = ctx.clientIdx;
+    }
     const service = String(body.service ?? "");
     const origin = String(body.origin ?? "");
+    const pickupRaw = body.pickup && typeof body.pickup === "object"
+      ? (body.pickup as Record<string, unknown>)
+      : {};
+    const pickup = {
+      address: String(pickupRaw.address ?? ""),
+      label: String(pickupRaw.label ?? ""),
+      locationId: String(pickupRaw.locationId ?? ""),
+      custom: !!pickupRaw.custom,
+    };
     const stops = Array.isArray(body.stops)
-      ? body.stops.map((stop) => ({
-          dest: String((stop as { dest?: unknown }).dest ?? ""),
-          qty: Number((stop as { qty?: unknown }).qty ?? 1),
-        }))
+      ? body.stops.map((stop) => {
+          const value = stop as Record<string, unknown>;
+          return {
+            dest: String(value.dest ?? ""),
+            qty: Number(value.qty ?? 1),
+            address: String(value.address ?? ""),
+            label: String(value.label ?? ""),
+            locationId: String(value.locationId ?? ""),
+            custom: !!value.custom,
+          };
+        })
       : [];
+    const status = body.status === "Draft" ? "Draft" : "Unassigned";
 
     // Price with the same engine the preview uses, then record the exact
     // figures against the orders. The RPC still re-checks authorization.
@@ -96,19 +118,27 @@ export async function POST(req: Request) {
       p_snapshot: snapshot,
       p_contract_version_id: contractVersionId,
       p_pricing_version: pricingVersion,
+      p_pickup: pickup,
+      p_status: status,
     });
     if (error) return rpcErrorResponse(error);
+    const ids = ((data as { ids?: unknown } | null)?.ids as unknown[] | undefined) ?? [];
     await audit(sb, ctx, req, {
-      action: "order.created",
+      action: status === "Draft" ? "order.draft.saved" : "order.created",
       entityType: "order",
       metadata: {
-        ids: (data as { ids?: unknown } | null)?.ids ?? null,
+        ids,
         service,
         accountSlot,
         stops,
         contractVersionId,
       },
     });
-    return NextResponse.json({ ok: true });
+    if (status !== "Draft") {
+      for (const id of ids) {
+        await notifyOrderEvent(sb, ctx, { orderId: Number(id), event: "order_submitted" });
+      }
+    }
+    return NextResponse.json({ ok: true, ids });
   });
 }

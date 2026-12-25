@@ -96,7 +96,13 @@ export interface PricingResult {
 }
 
 export function miles(a: string, b: string) {
-  return DISTANCES[SITES.indexOf(a)][SITES.indexOf(b)];
+  if (a === b) return 0;
+  const from = SITES.indexOf(a);
+  const to = SITES.indexOf(b);
+  if (from >= 0 && to >= 0) return DISTANCES[from][to];
+  // Client-directory sites outside the demo matrix use a stable fallback
+  // distance so address verification does not block order entry.
+  return 10;
 }
 
 const round2 = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;

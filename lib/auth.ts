@@ -101,7 +101,7 @@ export function allowedTabs(role: Role, financial: boolean): string[] {
   if (isClientRole(role)) return [];
   const tabs = ["Dispatch board", "Fleet", "Exceptions", "Team messages", "Driver benefits"];
   if (role === "Admin" || (role === "Manager" && financial)) tabs.push("Financials", "Invoices");
-  if (role === "Admin" || role === "Manager") tabs.push("Administration", "Customized Service Arrangements", "Audit log");
+  if (role === "Admin" || role === "Manager") tabs.push("Administration", "Client Management", "Customized Service Arrangements", "Audit log");
   tabs.push("Review checklist");
   return tabs;
 }

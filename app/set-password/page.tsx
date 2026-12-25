@@ -80,6 +80,7 @@ export default function SetPasswordPage() {
       setError(updateError.message);
       return;
     }
+    await fetch("/api/auth/accept-invitation", { method: "POST" }).catch(() => undefined);
     router.replace("/app");
     router.refresh();
   };

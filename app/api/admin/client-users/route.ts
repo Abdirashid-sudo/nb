@@ -44,8 +44,8 @@ export async function POST(req: Request) {
     if (!org) {
       return NextResponse.json({ error: "Organization not found." }, { status: 404 });
     }
-    if (org.status !== "active") {
-      return NextResponse.json({ error: "Approve the organization before adding users." }, { status: 409 });
+    if (org.status !== "active" && org.status !== "pending") {
+      return NextResponse.json({ error: "This organization is not available for users." }, { status: 409 });
     }
 
     const { data: existing, error: lookupError } = await admin
@@ -78,6 +78,7 @@ export async function POST(req: Request) {
       p_user_id: link.userId,
       p_organization_id: organizationId,
       p_role: role,
+      p_display_name: displayName,
     });
     if (error) {
       console.error("[client-users] assign_organization_user failed", error);
@@ -99,7 +100,20 @@ export async function POST(req: Request) {
             entityId: link.userId ?? null,
           },
         })
-      : { ok: false, skipped: true as const };
+      : await (async () => {
+          const { logEmailAttempt } = await import("@/lib/email");
+          await logEmailAttempt(sb, {
+            purpose: "client_invitation",
+            to: email,
+            subject: `You're invited to ${org.name} on NB Courier`,
+            status: "failed",
+            error: link.error ?? "Could not create an invitation link.",
+            clientId: organizationId,
+            entityType: "profile",
+            entityId: link.userId ?? null,
+          });
+          return { ok: false, skipped: true as const };
+        })();
 
     await audit(sb, ctx, req, {
       action: "client.user.invited",
