@@ -69,9 +69,12 @@ export async function POST(req: Request) {
       );
     }
 
-    const link = await generateAccountLink(email, displayName);
-    if (!link.userId) {
-      return NextResponse.json({ error: "Could not send the invitation. Check the email address and try again." }, { status: 400 });
+    const link = await generateAccountLink(email, displayName, !!existing);
+    if (!link.userId || !link.url) {
+      return NextResponse.json(
+        { error: link.error || "Could not create the invitation link. Check the email address and try again." },
+        { status: 400 }
+      );
     }
 
     const { error } = await sb.rpc("assign_organization_user", {
@@ -85,35 +88,28 @@ export async function POST(req: Request) {
       return rpcErrorResponse(error);
     }
 
-    const emailResult = link.url
-      ? await sendClientInvitation({
-          to: email,
-          role,
-          organizationName: org.name as string,
-          displayName: displayName || undefined,
-          actionLink: link.url,
-          track: {
-            sb,
-            purpose: "client_invitation",
-            clientId: organizationId,
-            entityType: "profile",
-            entityId: link.userId ?? null,
-          },
-        })
-      : await (async () => {
-          const { logEmailAttempt } = await import("@/lib/email");
-          await logEmailAttempt(sb, {
-            purpose: "client_invitation",
-            to: email,
-            subject: `You're invited to ${org.name} on NB Courier`,
-            status: "failed",
-            error: link.error ?? "Could not create an invitation link.",
-            clientId: organizationId,
-            entityType: "profile",
-            entityId: link.userId ?? null,
-          });
-          return { ok: false, skipped: true as const };
-        })();
+    const emailResult = await sendClientInvitation({
+      to: email,
+      role,
+      organizationName: org.name as string,
+      displayName: displayName || undefined,
+      actionLink: link.url,
+      track: {
+        sb,
+        purpose: "client_invitation",
+        clientId: organizationId,
+        entityType: "profile",
+        entityId: link.userId ?? null,
+      },
+    });
+    const emailError = emailResult.ok
+      ? null
+      : emailResult.skipped
+        ? "Email sending isn't configured (resend key missing)."
+        : emailResult.error || "The invitation email could not be sent.";
+    if (emailError) {
+      console.error("[client-users] invitation email failed", { email, error: emailError });
+    }
 
     await audit(sb, ctx, req, {
       action: "client.user.invited",
@@ -125,8 +121,9 @@ export async function POST(req: Request) {
     return NextResponse.json({
       ok: true,
       userId: link.userId,
-      invited: !!link.url,
+      invited: true,
       emailSent: emailResult.ok,
+      emailError,
     });
   });
 }

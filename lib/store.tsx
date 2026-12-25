@@ -56,6 +56,7 @@ export interface Toast {
 export interface InviteResult {
   ok: boolean;
   emailSent: boolean;
+  emailError?: string | null;
 }
 
 export type AddStaffInput = StaffDetails & {
@@ -1693,7 +1694,7 @@ export function StoreProvider({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
         });
-        const j = (await r.json().catch(() => ({}))) as { error?: string; emailSent?: boolean };
+        const j = (await r.json().catch(() => ({}))) as { error?: string; emailSent?: boolean; emailError?: string | null };
         if (!r.ok || j.error) {
           const message = typeof j.error === "string" ? j.error : "Could not add staff member.";
           setNotice(message);
@@ -1701,14 +1702,16 @@ export function StoreProvider({
           return { ok: false, emailSent: false };
         }
         const emailSent = j.emailSent !== false;
+        const emailError = j.emailError ?? null;
         if (!emailSent) {
-          setNotice("Staff account created, but the invitation email could not be sent.");
-          pushToast("Staff account created, but the invitation email could not be sent.", "info");
+          const message = `Staff account created, but the invitation email could not be sent.${emailError ? ` Reason: ${emailError}` : ""}`;
+          setNotice(message);
+          pushToast(message, "error");
         } else {
           pushToast("Staff invitation sent.", "success");
         }
         await refresh();
-        return { ok: true, emailSent };
+        return { ok: true, emailSent, emailError };
       } catch {
         const message = "Network error. Check your connection and try again.";
         setNotice(message);
@@ -1808,22 +1811,29 @@ export function StoreProvider({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(input),
         });
-        const j = (await r.json().catch(() => ({}))) as { error?: string; emailSent?: boolean };
+        const j = (await r.json().catch(() => ({}))) as {
+          error?: string;
+          emailSent?: boolean;
+          emailError?: string | null;
+        };
         if (!r.ok || j.error) {
           const message = typeof j.error === "string" ? j.error : "Could not invite organization user.";
           setNotice(message);
           pushToast(message, "error");
-          return { ok: false, emailSent: false };
+          return { ok: false, emailSent: false, emailError: message };
         }
         const emailSent = j.emailSent !== false;
+        const emailError = j.emailError ?? null;
         if (!emailSent) {
-          setNotice("Organization user created, but the invitation email could not be sent.");
-          pushToast("Organization user created, but the invitation email could not be sent.", "info");
+          const reason = emailError ? ` Reason: ${emailError}` : "";
+          const message = `Organization user created, but the invitation email could not be sent.${reason}`;
+          setNotice(message);
+          pushToast(message, "error");
         } else {
           pushToast("Organization user invitation sent.", "success");
         }
         await refresh();
-        return { ok: true, emailSent };
+        return { ok: true, emailSent, emailError };
       } catch {
         const message = "Network error. Check your connection and try again.";
         setNotice(message);
