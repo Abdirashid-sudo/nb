@@ -843,7 +843,7 @@ export function EditClientDialog({
               if (result.ok) {
                 setInviteMsg(result.emailSent
                   ? `Invitation sent to ${inviteEmail.trim()}. It appears as a pending invitation until accepted.`
-                  : `Invitation created for ${inviteEmail.trim()}, but the email could not be sent. Check the notification log.`);
+                  : `Invitation created for ${inviteEmail.trim()}, but the email could not be sent.${result.emailError ? ` ${result.emailError}` : " Check the notification log."}`);
                 setInviteEmail("");
                 setInviteName("");
               }
@@ -1016,7 +1016,7 @@ function StaffInviteForm() {
           if (result.ok) {
             setSent(result.emailSent
               ? `Invitation sent to ${email.trim()}.`
-              : `Account created for ${email.trim()}, but the invitation email could not be sent. Check the email configuration.`);
+              : `Account created for ${email.trim()}, but the invitation email could not be sent.${result.emailError ? ` ${result.emailError}` : " Check the email configuration."}`);
             setEmail("");
             setDisplayName("");
             setDriverIdx("");
@@ -1188,7 +1188,7 @@ function ClientUserInviteForm({ organizations }: { organizations: { id?: string;
           if (result.ok) {
             setSent(result.emailSent
               ? `Invitation sent to ${email.trim()}.`
-              : `Account created for ${email.trim()}, but the invitation email could not be sent. Check the email configuration.`);
+              : `Account created for ${email.trim()}, but the invitation email could not be sent.${result.emailError ? ` ${result.emailError}` : " Check the email configuration."}`);
             setEmail("");
             setDisplayName("");
           }

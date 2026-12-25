@@ -50,7 +50,8 @@ export interface AccountLink {
  */
 export async function generateAccountLink(
   email: string,
-  displayName?: string
+  displayName?: string,
+  preferRecovery = false
 ): Promise<AccountLink> {
   const admin = supabaseAdmin();
   if (!admin) return { error: "Invitation service is not available right now." };
@@ -59,24 +60,64 @@ export async function generateAccountLink(
   const redirectTo = `${appUrl}/set-password`;
   const data = displayName ? { display_name: displayName } : undefined;
 
-  const invite = await admin.auth.admin.generateLink({
-    type: "invite",
-    email,
-    options: { redirectTo, data },
-  });
-  if (!invite.error && invite.data?.user) {
-    return { userId: invite.data.user.id, url: invite.data.properties?.action_link };
+  const createInvite = async () => {
+    const invite = await admin.auth.admin.generateLink({
+      type: "invite",
+      email,
+      options: { redirectTo, data },
+    });
+    if (!invite.error && invite.data?.user && invite.data.properties?.action_link) {
+      return {
+        result: { userId: invite.data.user.id, url: invite.data.properties.action_link } as AccountLink,
+        error: null as string | null,
+      };
+    }
+    return { result: null, error: invite.error?.message ?? null };
+  };
+
+  const createRecovery = async () => {
+    const recovery = await admin.auth.admin.generateLink({
+      type: "recovery",
+      email,
+      options: { redirectTo },
+    });
+    if (!recovery.error && recovery.data?.user && recovery.data.properties?.action_link) {
+      return {
+        result: { userId: recovery.data.user.id, url: recovery.data.properties.action_link } as AccountLink,
+        error: null as string | null,
+      };
+    }
+    return { result: null, error: recovery.error?.message ?? null };
+  };
+
+  let inviteError: string | null = null;
+  let recoveryError: string | null = null;
+  if (preferRecovery) {
+    const recovery = await createRecovery();
+    if (recovery.result) return recovery.result;
+    recoveryError = recovery.error;
+    const invite = await createInvite();
+    if (invite.result) return invite.result;
+    inviteError = invite.error;
+  } else {
+    const invite = await createInvite();
+    if (invite.result) return invite.result;
+    inviteError = invite.error;
+    // The user may already exist in Supabase Auth; send a recovery link instead.
+    const recovery = await createRecovery();
+    if (recovery.result) return recovery.result;
+    recoveryError = recovery.error;
   }
 
-  // The user may already exist in Supabase Auth; send a recovery link instead.
-  const recovery = await admin.auth.admin.generateLink({
-    type: "recovery",
+  console.error("[invitations] generateAccountLink failed", {
     email,
-    options: { redirectTo },
+    inviteError,
+    recoveryError,
   });
-  if (!recovery.error && recovery.data?.user) {
-    return { userId: recovery.data.user.id, url: recovery.data.properties?.action_link };
-  }
-
-  return { error: recovery.error?.message || invite.error?.message || "Could not create invitation." };
+  return {
+    error:
+      recoveryError ||
+      inviteError ||
+      "Could not create an invitation link.",
+  };
 }

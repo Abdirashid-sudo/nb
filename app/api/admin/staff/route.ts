@@ -194,6 +194,11 @@ export async function POST(req: Request) {
       userId: link.userId,
       invited: !!link.url,
       emailSent: emailResult.ok,
+      emailError: emailResult.ok
+        ? null
+        : emailResult.skipped
+          ? "Email sending isn't configured (resend key missing)."
+          : emailResult.error || "The invitation email could not be sent.",
     });
   });
 }
